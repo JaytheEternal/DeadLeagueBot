@@ -1,0 +1,22 @@
+{
+  "examplestreamer": {
+    "riot_id": "Example Player#NA1",
+    "streamer": "ExampleStreamer",
+    "links": {
+      "opgg": "https://op.gg/lol/summoners/na/Example%20Player-NA1",
+      "deeplol": "https://www.deeplol.gg/summoner/na/Example%20Player-NA1",
+      "discord": "https://discord.gg/example"
+    },
+    "deadlock": {
+      "steam_id": "76561197960278073"
+    }
+  },
+  "multiaccount_example": {
+    "riot_id": "Main Account#NA1",
+    "riot_ids": ["Main Account#NA1", "Smurf Account#NA1"],
+    "streamer": "MultiAccountExample",
+    "links": {
+      "opgg": "https://op.gg/lol/summoners/na/Main%20Account-NA1"
+    }
+  }
+}

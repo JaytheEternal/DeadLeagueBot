@@ -1,0 +1,22 @@
+.env
+
+lp_state.json
+__pycache__/
+alltime_state.json
+
+twitch_token.json
+twitch_token.json.tmp
+
+# Per-channel settings and saved state (real streamers' data stays local; see channels.example.json)
+channels.json
+lp_state_*.json
+alltime_state*.json
+*.log
+logs/
+
+# Local working notes (not part of the bot)
+OWNER-STEPS-*.md
+compact-handoff.md
+HOSTING-NOTES.md
+RIOT-API-APPLICATION.md
+archive/
