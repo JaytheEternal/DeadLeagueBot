@@ -80,28 +80,28 @@ def test_f():
 
 
 def test_g():
-    """Cooldown timing for !hello command."""
+    """Cooldown for !hello: per viewer (Owner 12/8, Batch K2)."""
     bot = deadleaguebot.Bot("deadleaguebot", "testchannel")
-    
+
     # First call at t=100.0
     bot.handle_chat("viewer1", "!hello", now=100.0)
     messages = get_queue_messages(bot)
     assert len(messages) == 1 and messages[0][0] in personality.HELLO, f"Expected one HELLO line at t=100.0, got {messages}"
-    
-    # Second call at t=105.0 (within cooldown)
+
+    # Another viewer at t=105.0
     bot.handle_chat("viewer2", "!hello", now=105.0)
     messages = get_queue_messages(bot)
-    assert messages == [], f"Expected empty queue at t=105.0, got {messages}"
-    
-    # Third call at t=109.9 (still within cooldown)
+    assert len(messages) == 1 and messages[0][0] in personality.HELLO, f"Expected one HELLO line at t=105.0, got {messages}"
+
+    # Same viewer at t=109.9 (within 10 s)
     bot.handle_chat("viewer2", "!hello", now=109.9)
     messages = get_queue_messages(bot)
     assert messages == [], f"Expected empty queue at t=109.9, got {messages}"
-    
-    # Fourth call at t=110.0 (exactly 10 seconds later)
-    bot.handle_chat("viewer2", "!hello", now=110.0)
+
+    # Same viewer at t=115.0 (10 s after 105)
+    bot.handle_chat("viewer2", "!hello", now=115.0)
     messages = get_queue_messages(bot)
-    assert len(messages) == 1 and messages[0][0] in personality.HELLO, f"Expected one HELLO line at t=110.0, got {messages}"
+    assert len(messages) == 1 and messages[0][0] in personality.HELLO, f"Expected one HELLO line at t=115.0, got {messages}"
 
 
 def test_h():

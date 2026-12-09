@@ -45,7 +45,11 @@ POLL_SECONDS = 60           # how often to check Riot for a finished game
 DEADLOCK_POLL_SECONDS = 20  # how often to check Deadlock for a finished match
 DEADLOCK_PENDING_GIVE_UP_SECONDS = 1800  # skip a pending match if details never load
 RANK_WAIT_SECONDS = 30      # wait before reading rank after a ranked game
-COMMAND_COOLDOWN = 10       # seconds between chat commands (shared by everyone)
+COMMAND_COOLDOWN = 10       # seconds: same command per channel, greetings per viewer
+SEND_GAP_SECONDS = 1.1      # Twitch limit is per bot account: at most one message per 1.1 s
+GREETINGS = ("hello", "hi", "gm", "gn", "lurk", "unlurk")   # cooled down per viewer
+COOLDOWN_PRUNE_KEYS = 500   # prune cooldown dicts past this many keys
+_last_send = None    # monotonic time of the last PRIVMSG (all channels)
 SOCKET_TIMEOUT = 1.0        # lets the chat loop wake up to send queued messages
 SEND_TIMEOUT = 15.0         # one send may take this long before it counts as failed
 MAX_CHAT_LENGTH = 450       # Twitch's limit is 500 characters
@@ -291,9 +295,26 @@ class Bot:
             if not self.channel_settings.get("links", {}).get(name):
                 return None
         now = time.monotonic() if now is None else now
-        if self.last_command_at is not None and now - self.last_command_at < COMMAND_COOLDOWN:
+        if name in GREETINGS:
+            table = getattr(self, "last_greeting_by_user", None)
+            if table is None:
+                table = {}
+                self.last_greeting_by_user = table
+            key = user
+        else:
+            table = getattr(self, "last_command_by_name", None)
+            if table is None:
+                table = {}
+                self.last_command_by_name = table
+            key = "help" if name == "commands" else name
+        last = table.get(key)
+        if last is not None and now - last < COMMAND_COOLDOWN:
             return None                      # cooling down: ignore silently
+        table[key] = now
         self.last_command_at = now
+        if len(table) > COOLDOWN_PRUNE_KEYS:
+            for k in [k for k, v in table.items() if v < now - 60]:
+                del table[k]
         if name == "hello":
             self.say(self.picker.pick("HELLO", personality.HELLO), reply_to=msg_id)
             return None
@@ -884,7 +905,7 @@ def connect_and_authenticate(token, bot_name):
     try:
         sock.sendall(("PASS %s\r\n" % token).encode("utf-8"))
         sock.sendall(("NICK %s\r\n" % bot_name).encode("utf-8"))
-        sock.sendall(("CAP REQ :twitch.tv/tags\r\n").encode("utf-8"))
+        sock.sendall(("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n").encode("utf-8"))
     except Exception as error:
         print("Error sending login: %s" % error)
         sock.close()
@@ -948,8 +969,48 @@ def send_with_timeout(sock, data):
     sock.settimeout(SOCKET_TIMEOUT)
 
 
-def run_session_multi(sock, bots):
+def _irc_command(line):
+    """The IRC command word: skip "@tags " and ":prefix ", return the next word ("" if none)."""
+    s = line
+    if s.startswith("@"):
+        s = s.partition(" ")[2]
+    if s.startswith(":"):
+        s = s.partition(" ")[2]
+    return s.split(" ", 1)[0] if s else ""
+
+
+def _parse_tags(line):
+    """Tags dict from the "@k=v;..." prefix, or {}."""
+    if not line.startswith("@"):
+        return {}
+    head, _, _ = line[1:].partition(" ")
+    tags = {}
+    for part in head.split(";"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            tags[k] = v
+    return tags
+
+
+def parse_userstate(line):
+    """Parse a USERSTATE line -> (channel, badges set), or None for other lines."""
+    if _irc_command(line) != "USERSTATE" or " USERSTATE #" not in line:
+        return None
+    tags = _parse_tags(line)
+    badges = set()
+    for item in tags.get("badges", "").split(","):
+        if item:
+            badges.add(item.split("/", 1)[0])
+    channel = line.split(" USERSTATE #", 1)[1].partition(" ")[0].strip().lower()
+    return channel, badges
+
+
+def run_session_multi(sock, bots, clock=None, sleep=None):
     """Read chat and send queued messages for every bot until the connection drops."""
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    global _last_send
+    announced = set()      # channels whose first USERSTATE was already printed on THIS connection
     buffer = ""
     while True:
         # 1. Send anything waiting in each bot's queue.
@@ -969,7 +1030,12 @@ def run_session_multi(sock, bots):
                         data = ("@reply-parent-msg-id=%s PRIVMSG #%s :%s\r\n" % (reply_to, channel, text)).encode("utf-8")
                     else:
                         data = ("PRIVMSG #%s :%s\r\n" % (channel, text)).encode("utf-8")
+                    if _last_send is not None:
+                        wait = SEND_GAP_SECONDS - (clock() - _last_send)
+                        if wait > 0:
+                            sleep(wait)
                     send_with_timeout(sock, data)
+                    _last_send = clock()
                 except Exception as error:
                     print("Error sending message: %s" % error)
                     bot.pending_message = message      # retried first after reconnecting
@@ -1000,6 +1066,31 @@ def run_session_multi(sock, bots):
                     print("Error sending PONG: %s" % error)
                     return "send-error"
                 continue
+            cmd = _irc_command(line)
+            parsed_us = parse_userstate(line)
+            if parsed_us is not None:
+                channel, badges = parsed_us
+                bot = bots.get(channel)
+                if bot is not None:
+                    bot.is_mod_or_vip = bool(badges & {"moderator", "vip", "broadcaster"})
+                if channel not in announced:
+                    announced.add(channel)
+                    if bot is not None and bot.is_mod_or_vip:
+                        print(time.strftime("%H:%M:%S"), "Mod/VIP check OK [#%s]" % channel)
+                    else:
+                        print(time.strftime("%H:%M:%S"),
+                              "Not mod/VIP in #%s: Twitch may drop or delay posts. Make deadleaguebot a mod or VIP. [#%s]" % (channel, channel))
+                continue
+            if cmd == "NOTICE" and " NOTICE #" in line:
+                msg_id = _parse_tags(line).get("msg-id", "?")
+                rest = line.split(" NOTICE #", 1)[1]
+                channel, _, text = rest.partition(" :")
+                channel = channel.strip()
+                print(time.strftime("%H:%M:%S"), "Twitch notice: %s %s [#%s]" % (msg_id, text, channel))
+                continue
+            if cmd == "RECONNECT":
+                print("Twitch asked us to reconnect.")
+                return "reconnect"
             parsed = parse_privmsg(line)
             if parsed:
                 target = privmsg_channel(line)
