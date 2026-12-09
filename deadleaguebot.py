@@ -34,6 +34,7 @@ import lp_tracker
 import game_watcher
 import deadlock
 import twitch_auth
+import botlog
 
 # ---------------------------------------------------------------------------
 # Settings you may want to change
@@ -1067,9 +1068,16 @@ def main():
     parser.add_argument("--announce-latest", action="store_true",
                         help="announce your most recent game once at startup")
     args = parser.parse_args()
+    lock = botlog.acquire_single_instance()
+    if lock is None:
+        sys.exit(3)
 
     token, bot_name, channel = load_settings()
     env = load_env(Path(__file__).parent.resolve() / ".env")
+    log_dir = env.get("LOG_DIR") or os.getenv("LOG_DIR") or str(Path(__file__).parent.resolve() / "logs")
+    webhook = env.get("DISCORD_WEBHOOK_URL") or os.getenv("DISCORD_WEBHOOK_URL")
+    daily = (env.get("DISCORD_DAILY") or os.getenv("DISCORD_DAILY") or "on").lower() != "off"
+    botlog.setup(log_dir, url=webhook, daily=daily)
     auth = load_auth_settings(env)
     tm = twitch_auth.TokenManager(token, auth["refresh_token"], auth["client_id"],
                                   auth["client_secret"], auth["token_file"])
