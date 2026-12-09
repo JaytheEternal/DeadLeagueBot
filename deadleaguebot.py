@@ -46,6 +46,10 @@ DEADLOCK_POLL_SECONDS = 20  # how often to check Deadlock for a finished match
 DEADLOCK_PENDING_GIVE_UP_SECONDS = 1800  # skip a pending match if details never load
 RANK_WAIT_SECONDS = 30      # wait before reading rank after a ranked game
 COMMAND_COOLDOWN = 10       # seconds: same command per channel, greetings per viewer
+SESSION_GAP_SECONDS = 3 * 3600  # no game for 3 h = a new session
+SPECTATOR_IDLE_SECONDS = 30  # wait between Spectator calls when not in a game
+SPECTATOR_INGAME_SECONDS = 5  # Spectator poll interval while in a game
+SESSION_KEEP_IDS = 200     # remembered counted match ids
 SEND_GAP_SECONDS = 1.1      # Twitch limit is per bot account: at most one message per 1.1 s
 GREETINGS = ("hello", "hi", "gm", "gn", "lurk", "unlurk")   # cooled down per viewer
 COOLDOWN_PRUNE_KEYS = 500   # prune cooldown dicts past this many keys
@@ -156,7 +160,7 @@ class Bot:
                  alltime_path=None, channel_settings=None,
                  deadlock_poll_seconds=DEADLOCK_POLL_SECONDS,
                  riot_id=None, league_enabled=True, lp_path=None,
-                 alltime_state=None, stop_event=None, riot_ids=None):
+                 alltime_state=None, stop_event=None, riot_ids=None, session_path=None):
         self.bot_name = bot_name
         self.channel = channel
         self.dry_run = dry_run
@@ -215,6 +219,9 @@ class Bot:
         self.last_deadlock_poll = None
         self.deadlock_pending_match_id = None
         self.deadlock_pending_since = None
+        self.session_path = session_path
+        if session_path is not None:
+            self._load_session()
 
     def _puuid(self):
         """PUUID of this channel's League player."""
@@ -434,6 +441,7 @@ class Bot:
             if summary["match_id"] in self.session_counted:
                 return None
             self.session_counted.add(summary["match_id"])
+            self._last_counted_id = summary["match_id"]
             mode = "deadlock" if game == "deadlock" else summary.get("mode", "league")
             if summary.get("remake") or summary.get("not_scored"):
                 result = "remake"
@@ -476,7 +484,95 @@ class Bot:
             if streak and not (summary.get("remake") or summary.get("not_scored")):
                 name, n = streak
                 text += " \u00b7 " + self.picker.pick(name, personality.POOLS[name]).replace("{n}", str(n))
+            self._save_session()
             return text
+
+    def _session_data(self):
+        """The session record as a JSON-ready dict, including the counted ids."""
+        ids = set(self.session_counted)
+        last = getattr(self, "_last_counted_id", None)
+        if last is None:
+            counted = sorted(ids, key=str)[-SESSION_KEEP_IDS:]
+        else:
+            counted = sorted(ids - {last}, key=str)[-(SESSION_KEEP_IDS - 1):] + [last]
+        return {
+            "wins": self.session_wins,
+            "losses": self.session_losses,
+            "remakes": self.session_remakes,
+            "streak": self.session_streak,
+            "mode_sessions": self.mode_sessions,
+            "counted": counted,
+            "last_game_time": time.time(),
+        }
+
+    def _save_session(self):
+        """Write the session record atomically. Never raises."""
+        if getattr(self, "session_path", None) is None:
+            return
+        tmp = self.session_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self._session_data(), f)
+            os.replace(tmp, self.session_path)
+        except Exception as error:
+            print("Session save error: %s" % error + self._tag())
+
+    def _load_session(self, now=None):
+        """Restore the session record if the file is valid and fresh. Never raises."""
+        if now is None:
+            now = time.time()
+        path = getattr(self, "session_path", None)
+        if path is None or not os.path.isfile(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            print("Session file unreadable, starting a fresh session" + self._tag())
+            return
+        try:
+            ok = isinstance(data, dict)
+            counts = {}
+            for key in ("wins", "losses", "remakes", "streak"):
+                value = data.get(key) if ok else None
+                counts[key] = value
+                ok = ok and isinstance(value, int) and not isinstance(value, bool)
+            mode_sessions = None
+            counted = None
+            if ok:
+                mode_sessions = data.get("mode_sessions", {})
+                ok = isinstance(mode_sessions, dict)
+                if ok:
+                    for mode, stats in mode_sessions.items():
+                        if not isinstance(stats, dict):
+                            ok = False
+                            break
+                        for field in ("wins", "losses", "remakes", "streak"):
+                            field_value = stats.get(field)
+                            if not isinstance(field_value, int) or isinstance(field_value, bool):
+                                ok = False
+                                break
+                        if not ok:
+                            break
+            if ok:
+                counted = data.get("counted", [])
+                ok = isinstance(counted, list) and all(isinstance(i, str) for i in counted)
+            lgt = data.get("last_game_time")
+            ok = ok and isinstance(lgt, (int, float)) and not isinstance(lgt, bool)
+            if not ok:
+                raise ValueError("bad session file")
+            if now - lgt >= SESSION_GAP_SECONDS:
+                return
+            self.session_wins = counts["wins"]
+            self.session_losses = counts["losses"]
+            self.session_remakes = counts["remakes"]
+            self.session_streak = counts["streak"]
+            self.mode_sessions = dict(mode_sessions)
+            self.session_counted = set(counted)
+            print("Session restored: %dW %dL %dR" % (self.session_wins, self.session_losses,
+                                                     self.session_remakes) + self._tag())
+        except Exception:
+            print("Session file unreadable, starting a fresh session" + self._tag())
 
     # -- Deadlock ------------------------------------------------------------
     def deadlock_setup(self, account_id):
@@ -721,14 +817,22 @@ class Bot:
         self.post_failures.pop(("lol", match_id), None)
         return True
 
+    def _current_riot_key(self):
+        """Prefer the current .env RIOT_API_KEY over the startup key."""
+        return riot._setting("RIOT_API_KEY") or self.riot_api_key
+
     def _watcher_for_active(self, watcher, watched, puuid=None):
         """Reuse the current watcher when it belongs to the active account; otherwise build a new one."""
         if watcher is not None and watched == self.riot_id:
+            watcher.api_key = self._current_riot_key()
+            watcher.poll_seconds = SPECTATOR_INGAME_SECONDS
             return (watcher, watched)
         if puuid is None:
             puuid = self._puuid()
         watcher = game_watcher.GameWatcher(puuid, self.riot_region, self.riot_api_key)
         watcher.label = self.channel
+        watcher.api_key = self._current_riot_key()
+        watcher.poll_seconds = SPECTATOR_INGAME_SECONDS
         return (watcher, self.riot_id)
 
     def watch_live_game(self):
@@ -744,7 +848,7 @@ class Bot:
         if not self.league_enabled:
             print("Spectator watcher off for #%s: League is off" % self.channel)
             return
-        if not self.riot_api_key:
+        if not self._current_riot_key():
             print("No RIOT_API_KEY: spectator watcher disabled, using 60s polling only." + self._tag())
             return
         while True:
@@ -763,7 +867,7 @@ class Bot:
                 in_game = watcher.is_in_game()
                 self.last_spectator_kind = "in game" if in_game else getattr(watcher, "_last_spectator_kind", None)
                 if not in_game:
-                    if self.stop_event.wait(5):
+                    if self.stop_event.wait(SPECTATOR_IDLE_SECONDS):
                         return
                     continue
                 print("Watcher: in game, waiting for it to end..." + self._tag())
@@ -1147,7 +1251,8 @@ def make_bots(bot_name, channels, dry_run=False, riot_api_key=None, riot_region=
         bot = Bot(bot_name, channel, dry_run=dry_run, riot_api_key=riot_api_key, riot_region=riot_region,
                   streamer=streamer, alltime_path=alltime_path, channel_settings=settings,
                   riot_id=riot_id, league_enabled=league, lp_path=lp_path, alltime_state=shared,
-                  stop_event=stop_event, riot_ids=riot_ids)
+                  stop_event=stop_event, riot_ids=riot_ids,
+                  session_path=str(Path(data_dir) / ("session_state_%s.json" % channel)))
         bots[channel] = bot
     return bots
 

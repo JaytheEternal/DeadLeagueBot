@@ -10,6 +10,7 @@ twitch_token.json.tmp
 # Per-channel settings and saved state (real streamers' data stays local; see channels.example.json)
 channels.json
 lp_state_*.json
+session_state_*.json
 alltime_state*.json
 *.log
 logs/

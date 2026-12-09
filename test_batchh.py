@@ -50,12 +50,18 @@ def part_deadlock_off_line():
 
 
 def part_no_key_line():
-    b = B("deadleaguebot", "beta", dry_run=True, riot_api_key=None)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        b.watch_live_game()
-    check("no key suffix",
-          "No RIOT_API_KEY: spectator watcher disabled, using 60s polling only. [#beta]" in out.getvalue())
+    import riot
+    saved = riot._setting
+    riot._setting = lambda name, default=None: None if name == "RIOT_API_KEY" else saved(name, default)
+    try:
+        b = B("deadleaguebot", "beta", dry_run=True, riot_api_key=None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            b.watch_live_game()
+        check("no key suffix",
+              "No RIOT_API_KEY: spectator watcher disabled, using 60s polling only. [#beta]" in out.getvalue())
+    finally:
+        riot._setting = saved
 
 
 LINES = [
