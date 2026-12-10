@@ -25,6 +25,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import riot
@@ -71,6 +72,11 @@ ALLTIME_FILE = Path(__file__).parent.resolve() / "alltime_state.json"   # all-ti
 TOKEN_FILE = Path(__file__).parent.resolve() / "twitch_token.json"      # Twitch OAuth token file
 CHANNELS_FILE = Path(__file__).parent.resolve() / "channels.json"       # per-channel settings (links)
 ALLTIME_LOCK = threading.Lock()   # one lock for the shared all-time file, used by every channel's Bot
+DLB_COOLDOWN_SECONDS = 3      # one !dlb per channel per 3 seconds
+RESTART_AFTER_SAVE_SECONDS = 5  # let the restart reply be sent before exit(4)
+CHANNELS_LOCK = threading.Lock()   # read-modify-write of channels.json, shared by every channel's Bot
+DLB_LINK_HOSTS = {"opgg": ("op.gg",), "deeplol": ("deeplol.gg",), "discord": ("discord.gg", "discord.com")}
+DLB_RIOT_ID_RE = re.compile(r"^[^#\s]{3,16}#[A-Za-z0-9]{2,5}$")
 
 
 def load_channel_settings(path, channel):
@@ -84,6 +90,48 @@ def load_channel_settings(path, channel):
         return {}
     entry = data.get(channel)
     return entry if isinstance(entry, dict) else {}
+
+
+def privmsg_badges(line):
+    """Set of badge names from the "badges" tag of a PRIVMSG line; set() for anything else. Never raises."""
+    try:
+        if _irc_command(line) != "PRIVMSG":
+            return set()
+        tags = _parse_tags(line)
+        badges = set()
+        for item in tags.get("badges", "").split(","):
+            if item:
+                badges.add(item.split("/", 1)[0])
+        return badges
+    except Exception:
+        return set()
+
+
+def save_channel_settings(path, channel, entry):
+    """Replace only this channel's entry in channels.json (read-modify-write under CHANNELS_LOCK).
+    Refuses a damaged/unreadable file instead of overwriting it. True on success, False on any failure. Never raises."""
+    with CHANNELS_LOCK:
+        try:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except FileNotFoundError:
+                data = {}
+            except (OSError, ValueError):
+                print("Not overwriting settings file: unreadable or damaged [#%s]" % channel)
+                return False
+            if not isinstance(data, dict):
+                print("Not overwriting settings file: not a JSON object [#%s]" % channel)
+                return False
+            data[channel] = entry
+            tmp = str(path) + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, path)
+            return True
+        except Exception as error:
+            print("Could not save settings file: %s [#%s]" % (error, channel))
+            return False
 
 
 def channel_list(home, extra_text):
@@ -160,8 +208,12 @@ class Bot:
                  alltime_path=None, channel_settings=None,
                  deadlock_poll_seconds=DEADLOCK_POLL_SECONDS,
                  riot_id=None, league_enabled=True, lp_path=None,
-                 alltime_state=None, stop_event=None, riot_ids=None, session_path=None):
+                 alltime_state=None, stop_event=None, riot_ids=None, session_path=None,
+                 channels_path=None):
         self.bot_name = bot_name
+        self.channels_path = channels_path
+        self.restart_pending = False
+        self.last_dlb_at = None
         self.channel = channel
         self.dry_run = dry_run
         self.poll_seconds = poll_seconds
@@ -182,6 +234,7 @@ class Bot:
         self.lp_path = lp_path
         self.stop_event = stop_event if stop_event is not None else threading.Event()
         self.lock = threading.Lock()
+        self.last_badges = set()
         self.match_lock = threading.Lock()  # stops the watcher and the poller announcing the same match twice
         self.last_summary = None            # most recent game, for commands
         self.seen_match_id = None           # newest game we already know about
@@ -286,7 +339,7 @@ class Bot:
         return summary
 
     # -- chat commands ------------------------------------------------------
-    def handle_chat(self, user, text, now=None, msg_id=None):
+    def handle_chat(self, user, text, now=None, msg_id=None, badges=None):
         """Called for every chat message. Returns the worker thread, if one started."""
         if user == self.bot_name:
             return None
@@ -294,6 +347,12 @@ class Bot:
         if not parts or not parts[0].startswith("!"):
             return None
         name = parts[0][1:].lower()
+        if name == "dlb":
+            now = time.monotonic() if now is None else now
+            if badges is None:
+                badges = getattr(self, "last_badges", None) or set()
+            self._handle_dlb(parts[1:], badges, now, msg_id)
+            return None
         if name not in COMMANDS:
             return None
         if not self.league_enabled and (name == "rank" or name in riot.STAT_COMMANDS):
@@ -346,6 +405,150 @@ class Bot:
         worker.start()
         worker.join()  # wait for the worker to complete so the message is queued
         return worker
+
+    # -- !dlb streamer settings ---------------------------------------------
+    def request_restart(self):
+        """Schedule ONE restart: a daemon thread waits RESTART_AFTER_SAVE_SECONDS, prints, then exit(4)."""
+        if self.restart_pending:
+            return
+        self.restart_pending = True
+
+        def _run():
+            time.sleep(RESTART_AFTER_SAVE_SECONDS)
+            print("Restarting to apply new settings [#%s]" % self.channel)
+            os._exit(4)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _dlb_help(self, msg_id):
+        self.say("Usage: !dlb show | !dlb link opgg|deeplol|discord <url>|off | "
+                "!dlb account add|remove Name#TAG", reply_to=msg_id)
+
+    @staticmethod
+    def _dlb_url_ok(name, url):
+        if not url.startswith("https://") or len(url) > 200 or any(c.isspace() for c in url):
+            return False
+        try:
+            host = urllib.parse.urlsplit(url).hostname
+        except ValueError:
+            return False
+        if not host:
+            return False
+        host = host.lower()
+        return any(host == h or host.endswith("." + h) for h in DLB_LINK_HOSTS.get(name, ()))
+
+    def _handle_dlb(self, args, badges, now, msg_id):
+        """!dlb subcommands. Broadcaster only; one use per channel per DLB_COOLDOWN_SECONDS."""
+        if "broadcaster" not in badges:
+            return                                    # not the streamer: ignore silently
+        if self.last_dlb_at is not None and now - self.last_dlb_at < DLB_COOLDOWN_SECONDS:
+            return                                    # cooling down: ignore silently
+        self.last_dlb_at = now
+        if self.channels_path is None:
+            self.say("Settings can't be changed here.", reply_to=msg_id)
+            return
+        if not args:
+            self._dlb_help(msg_id)
+            return
+        sub = args[0].lower()
+        if sub == "show":
+            ids = self.riot_ids if self.riot_ids else []
+            if not ids:
+                riot_id = self.channel_settings.get("riot_id")
+                ids = [riot_id] if isinstance(riot_id, str) and riot_id else []
+            accounts = ", ".join(ids) if ids else "-"
+            links = self.channel_settings.get("links", {}) or {}
+            def shown(key):
+                value = links.get(key)
+                return value if isinstance(value, str) and value else "-"
+            self.say("Settings: accounts: %s | opgg: %s | deeplol: %s | discord: %s"
+                     % (accounts, shown("opgg"), shown("deeplol"), shown("discord")), reply_to=msg_id)
+            return
+        if sub == "link":
+            self._dlb_link(args[1:], msg_id)
+            return
+        if sub == "account":
+            self._dlb_account(args[1:], msg_id)
+            return
+        self._dlb_help(msg_id)
+
+    def _dlb_link(self, args, msg_id):
+        if len(args) < 2 or args[0].lower() not in DLB_LINK_HOSTS:
+            self._dlb_help(msg_id)
+            return
+        name = args[0].lower()
+        value = " ".join(args[1:])
+        links = dict(self.channel_settings.get("links", {}) or {})
+        entry = dict(self.channel_settings)
+        if value.lower() == "off":
+            if name not in links:
+                self.say("Removed !%s." % name, reply_to=msg_id)   # nothing to remove, still confirm
+                return
+            links.pop(name, None)
+            entry["links"] = links
+            if not save_channel_settings(self.channels_path, self.channel, entry):
+                self.say("Not saved: settings file is damaged", reply_to=msg_id)
+                return
+            self.channel_settings["links"] = links
+            print("Settings changed by %s: removed link !%s [#%s]" % (self.channel, name, self.channel))
+            self.say("Removed !%s." % name, reply_to=msg_id)
+            return
+        if not self._dlb_url_ok(name, value):
+            self.say("Not saved: only https links to op.gg, deeplol.gg or discord are allowed", reply_to=msg_id)
+            return
+        links[name] = value
+        entry["links"] = links
+        if not save_channel_settings(self.channels_path, self.channel, entry):
+            self.say("Not saved: settings file is damaged", reply_to=msg_id)
+            return
+        self.channel_settings["links"] = links
+        print("Settings changed by %s: link !%s = %s [#%s]" % (self.channel, name, value, self.channel))
+        self.say("Saved: !%s now links %s" % (name, value), reply_to=msg_id)
+
+    def _dlb_account(self, args, msg_id):
+        if len(args) < 2 or args[0].lower() not in ("add", "remove"):
+            self._dlb_help(msg_id)
+            return
+        action = args[0].lower()
+        value = " ".join(args[1:])
+        if not DLB_RIOT_ID_RE.match(value):
+            self.say("Not saved: Riot ID must look like Name#TAG", reply_to=msg_id)
+            return
+        ids = list(self.riot_ids) if self.riot_ids else []
+        low = {i.lower(): i for i in ids}
+        if action == "add":
+            if value.lower() in low:
+                self.say("Not saved: already in the account list.", reply_to=msg_id)
+                return
+            if len(ids) >= 5:
+                self.say("Not saved: at most 5 accounts.", reply_to=msg_id)
+                return
+            new_ids = ids + [value]
+        else:
+            if value.lower() not in low:
+                self.say("Not saved: not in the account list.", reply_to=msg_id)
+                return
+            if len(ids) <= 1:
+                self.say("Can't remove the last account.", reply_to=msg_id)
+                return
+            new_ids = [i for i in ids if i.lower() != value.lower()]
+        entry = dict(self.channel_settings)
+        entry["riot_ids"] = list(new_ids)
+        new_riot_id = self.riot_id
+        if self.riot_id is not None and value.lower() == self.riot_id.lower() and action == "remove" and new_ids:
+            new_riot_id = new_ids[0]
+        entry["riot_id"] = new_riot_id
+        if not save_channel_settings(self.channels_path, self.channel, entry):
+            self.say("Not saved: settings file is damaged", reply_to=msg_id)
+            return
+        self.riot_ids = list(new_ids)
+        self.riot_id = new_riot_id
+        self.channel_settings["riot_ids"] = list(new_ids)
+        self.channel_settings["riot_id"] = new_riot_id
+        print("Settings changed by %s: account %s %s [#%s]"
+              % (self.channel, action, value, self.channel))
+        self.say("Saved. Restarting in a few seconds to track the new account list.", reply_to=msg_id)
+        self.request_restart()
 
     def _command_worker(self, name, msg_id=None):
         try:
@@ -1202,6 +1405,7 @@ def run_session_multi(sock, bots, clock=None, sleep=None):
                 if bot is None and len(bots) == 1:
                     bot = next(iter(bots.values()))
                 if bot is not None:
+                    bot.last_badges = privmsg_badges(line)
                     bot.handle_chat(parsed[0], parsed[1], msg_id=parsed[2])
 
 
@@ -1252,6 +1456,7 @@ def make_bots(bot_name, channels, dry_run=False, riot_api_key=None, riot_region=
                   streamer=streamer, alltime_path=alltime_path, channel_settings=settings,
                   riot_id=riot_id, league_enabled=league, lp_path=lp_path, alltime_state=shared,
                   stop_event=stop_event, riot_ids=riot_ids,
+                  channels_path=channels_file,
                   session_path=str(Path(data_dir) / ("session_state_%s.json" % channel)))
         bots[channel] = bot
     return bots
