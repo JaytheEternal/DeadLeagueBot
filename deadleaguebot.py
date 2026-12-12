@@ -13,7 +13,7 @@ Optional: EXTRA_CHANNELS (comma list of more chats); per-channel riot_id / strea
 Standard library only.
 """
 
-__version__ = "1"
+__version__ = "1.1"
 
 import argparse
 import json
