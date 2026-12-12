@@ -7,7 +7,7 @@ import json
 import os
 
 KEEP_IDS = 200                     # keep only the newest 200 match ids per channel+game
-GAME_LABELS = {"league": "League", "deadlock": "Deadlock", "aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena"}
+GAME_LABELS = {"league": "League", "deadlock": "Deadlock", "aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena", "streetbrawl": "Street Brawl"}
 
 
 def load_alltime(path):

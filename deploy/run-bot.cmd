@@ -12,8 +12,10 @@ if not exist logs mkdir logs
 :loop
 echo Starting bot: %BOT_SCRIPT%
 call :writelog "Starting bot: %BOT_SCRIPT%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\watchdog.ps1" -Event start >nul 2>&1
 "%BOT_PYTHON%" -u "%CD%\%BOT_SCRIPT%"
 set RC=%ERRORLEVEL%
+powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\watchdog.ps1" -Event exit -Code %RC% >nul 2>&1
 
 if not "%RC%"=="3" goto checkstop
 echo Another copy is already running. Not restarting.

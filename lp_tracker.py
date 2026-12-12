@@ -97,3 +97,61 @@ def load_last_rank(path):
             return json.loads(data)
     except Exception:
         return None
+
+
+def same_rank(a, b):
+    """True when tier/division/lp match AND wins+losses match or either dict lacks them."""
+    if a is None or b is None:
+        return False
+    if a.get("tier") != b.get("tier") or a.get("division") != b.get("division") or a.get("lp") != b.get("lp"):
+        return False
+    if "wins" not in a or "wins" not in b or "losses" not in a or "losses" not in b:
+        return True
+    return a.get("wins") == b.get("wins") and a.get("losses") == b.get("losses")
+
+
+def _gains_path(path):
+    """Gains file for a state path: swap '.json' for '.gains.json'."""
+    if path.endswith(".json"):
+        return path[:-len(".json")] + ".gains.json"
+    return path + ".gains.json"
+
+
+def record_gain(path, gain):
+    """Append int(gain) to the last-10 gains list at _gains_path(path). Never raises."""
+    try:
+        target = _gains_path(path)
+        gains = []
+        if os.path.exists(target):
+            try:
+                with open(target, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    gains = [v for v in data if isinstance(v, int)]
+            except Exception:
+                gains = []
+        gains.append(int(gain))
+        gains = gains[-10:]
+        tmp = target + ".tmp"
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(gains, f)
+        os.replace(tmp, target)
+    except Exception:
+        pass
+
+
+def average_gain(path):
+    """Rounded mean of the gains list; None if missing, empty, damaged or non-numeric."""
+    try:
+        target = _gains_path(path)
+        if not os.path.exists(target):
+            return None
+        with open(target, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if not isinstance(data, list) or not data:
+            return None
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in data):
+            return None
+        return int(round(sum(data) / len(data)))
+    except Exception:
+        return None

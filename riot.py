@@ -21,12 +21,17 @@ Run `python riot.py` to test everything against your own account.
 """
 
 import json
+import math
 import os
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+import lp_tracker
 
 USER_AGENT = "DeadLeagueBot/0.1 (personal Twitch bot)"
 
@@ -51,7 +56,7 @@ ARAM_QUEUE_IDS = (450, 65, 100, 720)
 MAYHEM_QUEUE_IDS = (2400,)
 ARENA_QUEUE_IDS = (1700, 1710)
 MODE_LABELS = {"aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena"}
-SESSION_NAMES = {"aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena", "deadlock": "Deadlock"}
+SESSION_NAMES = {"aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena", "deadlock": "Deadlock", "streetbrawl": "Street Brawl"}
 CHANNEL = "CHANNEL"
 
 
@@ -326,6 +331,8 @@ def get_ranked_solo(puuid):
                 "tier": entry.get("tier"),
                 "division": entry.get("rank"),
                 "lp": entry.get("leaguePoints"),
+                "wins": entry.get("wins"),
+                "losses": entry.get("losses"),
             }
     return None
 
@@ -376,6 +383,99 @@ def format_rank(rank):
     if rank["tier"] in ("MASTER", "GRANDMASTER", "CHALLENGER") or not division:
         return "Ranked Solo: %s (%s LP)" % (tier, rank["lp"])
     return "Ranked Solo: %s %s (%s LP)" % (tier, division, rank["lp"])
+
+
+APEX_CACHE_SECONDS = 900
+_APEX_CACHE = {}
+_APEX_LOCK = threading.Lock()
+
+
+def get_apex_ladder():
+    """Return {"GRANDMASTER": cut, "CHALLENGER": cut, "entries": [(lp, puuid)...]} cached for 900 s."""
+    with _APEX_LOCK:
+        cached = _APEX_CACHE.get("value")
+        at = _APEX_CACHE.get("at")
+        if cached is not None and at is not None and time.monotonic() - at < APEX_CACHE_SECONDS:
+            return cached
+        base = _platform_host()
+        entries = []
+        cutoffs = {}
+        for path, key in (
+            ("challengerleagues", "CHALLENGER"),
+            ("grandmasterleagues", "GRANDMASTER"),
+            ("masterleagues", None),
+        ):
+            data = _get_json("%s/lol/league/v4/%s/by-queue/RANKED_SOLO_5x5" % (base, path))
+            ladder_entries = (data or {}).get("entries") or []
+            for e in ladder_entries:
+                entries.append((e.get("leaguePoints"), e.get("puuid")))
+            if ladder_entries:
+                cutoffs[key] = min(e["leaguePoints"] for e in ladder_entries) if key else None
+        entries.sort(key=lambda item: item[0], reverse=True)
+        value = {
+            "GRANDMASTER": cutoffs.get("GRANDMASTER"),
+            "CHALLENGER": cutoffs.get("CHALLENGER"),
+            "entries": entries,
+        }
+        _APEX_CACHE["value"] = value
+        _APEX_CACHE["at"] = time.monotonic()
+        return value
+
+
+def next_target(rank, cutoffs):
+    """Return (name, lp_needed) toward the next rank, or None."""
+    if not rank:
+        return None
+    tier = rank["tier"]
+    if tier == "CHALLENGER":
+        return None
+    if tier in ("MASTER", "GRANDMASTER"):
+        cut_key = "GRANDMASTER" if tier == "MASTER" else "CHALLENGER"
+        cut = (cutoffs or {}).get(cut_key)
+        if cut is None:
+            return None
+        need = cut - rank["lp"] + 1
+        if need <= 0:
+            return None
+        name = "Grandmaster (%dLP)" % cut if cut_key == "GRANDMASTER" else "Challenger (%dLP)" % cut
+        return (name, need)
+    division = rank.get("division")
+    if division == "I":
+        index = lp_tracker.TIER_ORDER.index(tier)
+        next_tier = lp_tracker.TIER_ORDER[index + 1]
+        if next_tier == "MASTER":
+            return ("Master", max(1, 100 - rank["lp"]))
+        name = next_tier.capitalize() + " IV"
+    else:
+        index = lp_tracker.DIVISION_ORDER.index(division)
+        name = tier.capitalize() + " " + lp_tracker.DIVISION_ORDER[index + 1]
+    return (name, max(1, 100 - rank["lp"]))
+
+
+def format_full_rank(rank, target, avg_gain, ladder_pos):
+    """Full '!' rank line; pieces joined with ' | '. target/avg_gain/ladder_pos may be None."""
+    if not rank:
+        return "No ranked solo rank found."
+    tier = rank["tier"]
+    division = rank.get("division")
+    if tier in lp_tracker.APEX_TIERS or not division:
+        piece1 = "%s %dLP" % (tier.capitalize(), rank["lp"])
+    else:
+        piece1 = "%s %s %dLP" % (tier.capitalize(), division, rank["lp"])
+    if tier in lp_tracker.APEX_TIERS and ladder_pos:
+        piece1 += " (Rank#%d)" % ladder_pos
+    pieces = [piece1]
+    if target:
+        name, need = target
+        if avg_gain and avg_gain > 0:
+            pieces.append("%d wins to %s (+%d/game)" % (math.ceil(need / avg_gain), name, avg_gain))
+        else:
+            pieces.append("%d LP to %s" % (need, name))
+    wins = rank.get("wins") or 0
+    losses = rank.get("losses") or 0
+    if wins + losses > 0:
+        pieces.append("%dW/%dL (%d%% WR)" % (wins, losses, round(100 * wins / (wins + losses))))
+    return " | ".join(pieces)
 
 
 def format_remake(summary, tail=None):

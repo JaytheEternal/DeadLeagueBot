@@ -1,0 +1,1 @@
+{"permissions":{"allow":["WebFetch(domain:op.gg)","PowerShell(Invoke-RestMethod *:11434/api/*)","PowerShell(\u0026 *run-dsh.ps1*)","mcp__scheduled-tasks__create_scheduled_task"]}}

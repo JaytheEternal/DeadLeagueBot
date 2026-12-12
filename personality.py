@@ -210,10 +210,41 @@ GN = [
     "sweet dreams chat o7 see you next time",
 ]
 
+DL_WIN = [
+    "🪙 Patrons paid up, souls collected Clap",
+    "🏰 Guardian down, shrine is ours",
+    "⚔️ Mid boss melted LETSGO",
+    "💎 Urn secured clean and tidy",
+    "🛡️ Zipline out, win secured catJAM",
+    "⚡ Soul Urn snap GG LETSGOOO",
+    "👻 Walkers swept, no leftovers 5Head",
+    "🎯 Shrine held, patrons proud Clap",
+    "🔥 Mid boss gone in one go",
+    "🏰 Guardian core popped KEKW",
+    "⚔️ Urn run flawless GIGACHAD",
+    "🔮 Walkers deleted, patrons clap",
+]
+
+DL_LOSS = [
+    "🪙 Lost a few souls, we rebuild o7",
+    "⚔️ Mid boss won this one KEKW",
+    "💎 Urn slipped, queue again o7",
+    "🛡️ Guardian tried, walker got us",
+    "🧪 Rejuvenator was late, my bad o7",
+    "🔮 Patron is silent, next game we speak",
+    "👻 Walkers ghosted the push KEKW",
+    "🌀 Zipline missed, oh well o7",
+    "⚡ Soul Urn denied, rematch soon",
+    "🎯 Shrine miss, we practice 5Head",
+    "🏰 Guardian died fighting, respect o7",
+    "🛡️ Patrons forgive, queue up again o7",
+]
+
 POOLS = {"STREAMER_WIN": STREAMER_WIN, "STREAMER_LOSS": STREAMER_LOSS, "DEATHLESS": DEATHLESS, "BIG_KDA": BIG_KDA, "ROUGH": ROUGH, "WIN_DEFAULT": WIN_DEFAULT, "LOSS_COMFORT": LOSS_COMFORT, "REMAKE": REMAKE, "WIN_STREAK": WIN_STREAK, "LOSS_STREAK": LOSS_STREAK, "STREAK_BROKEN": STREAK_BROKEN,
                 "HELLO": HELLO, "TIER_UP": TIER_UP, "DIVISION_UP": DIVISION_UP, "DEMOTED": DEMOTED, "MASTER_PROMO": MASTER_PROMO, "GRANDMASTER_PROMO": GRANDMASTER_PROMO, "CHALLENGER_PROMO": CHALLENGER_PROMO, "PENTAKILL": PENTAKILL, "PERFECT": PERFECT,
                 "RARE_EGG": RARE_EGG, "KDA_HIGH": KDA_HIGH, "KDA_LOW": KDA_LOW, "CS_HIGH": CS_HIGH, "CS_LOW": CS_LOW, "VISION_HIGH": VISION_HIGH, "VISION_LOW": VISION_LOW, "KP_HIGH": KP_HIGH, "KP_LOW": KP_LOW, "DAMAGE_HIGH": DAMAGE_HIGH, "DAMAGE_LOW": DAMAGE_LOW,
-         "LURK": LURK, "UNLURK": UNLURK, "HI": HI, "GM": GM, "GN": GN}
+         "LURK": LURK, "UNLURK": UNLURK, "HI": HI, "GM": GM, "GN": GN,
+         "DL_WIN": DL_WIN, "DL_LOSS": DL_LOSS}
 
 RARE_ODDS = 50
 

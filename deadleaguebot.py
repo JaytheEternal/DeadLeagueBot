@@ -63,7 +63,7 @@ AUTH_FAILED = "auth_failed"  # returned by connect_and_authenticate when Twitch 
 WATCHER_PUUID_RETRY_SECONDS = 60  # how long the spectator watcher waits before retrying get_puuid
 HEARTBEAT_SECONDS = 900     # print one HEARTBEAT line every 15 min
 OTHER_ACCOUNTS_POLL_SECONDS = 300  # how often the non-active accounts are checked for a new match
-MODE_ORDER = ("aram", "mayhem", "arena", "deadlock")
+MODE_ORDER = ("aram", "mayhem", "arena", "deadlock", "streetbrawl")
 
 COMMANDS = ("hello", "hi", "gm", "gn", "lurk", "unlurk", "record", "opgg", "deeplol",
             "discord", "help", "commands", "rank", "session") + tuple(riot.STAT_COMMANDS)
@@ -267,6 +267,16 @@ class Bot:
         self.deadlock_gap = deadlock_poll_seconds
         self.seen_deadlock_match_id = None
         self.last_deadlock_summary = None
+        self.last_game_kind = None
+        self.deadlock_enabled = False
+        try:
+            settings = self.channel_settings if isinstance(self.channel_settings, dict) else {}
+            dl = settings.get("deadlock")
+            if isinstance(dl, dict):
+                deadlock.to_account_id(dl.get("steam_id"))
+                self.deadlock_enabled = True
+        except Exception:
+            self.deadlock_enabled = False
         self.deadlock_heroes = {}
         self.deadlock_lock = threading.Lock()
         self.last_deadlock_poll = None
@@ -324,6 +334,15 @@ class Bot:
     def remember(self, summary):
         with self.lock:
             self.last_summary = summary
+            self.last_game_kind = "league"
+
+    def _use_deadlock(self):
+        if not self.deadlock_enabled:
+            return False
+        if not self.league_enabled:
+            return True
+        with self.lock:
+            return self.last_game_kind == "deadlock"
 
     def get_last_summary(self):
         with self.lock:
@@ -337,6 +356,12 @@ class Bot:
         summary = riot.get_match_summary(match_id, puuid)
         self.remember(summary)
         return summary
+
+    def _links(self):
+        """channel_settings['links'] as a dict; a damaged/non-dict value becomes {}."""
+        settings = getattr(self, "channel_settings", None) or {}
+        links = settings.get("links")
+        return links if isinstance(links, dict) else {}
 
     # -- chat commands ------------------------------------------------------
     def handle_chat(self, user, text, now=None, msg_id=None, badges=None):
@@ -355,10 +380,10 @@ class Bot:
             return None
         if name not in COMMANDS:
             return None
-        if not self.league_enabled and (name == "rank" or name in riot.STAT_COMMANDS):
+        if not self.league_enabled and not self.deadlock_enabled and (name == "rank" or name in riot.STAT_COMMANDS):
             return None
         if name in ("opgg", "deeplol", "discord"):
-            if not self.channel_settings.get("links", {}).get(name):
+            if not self._links().get(name):
                 return None
         now = time.monotonic() if now is None else now
         if name in GREETINGS:
@@ -389,16 +414,16 @@ class Bot:
             self.say(self.picker.pick(POOL[name], getattr(personality, POOL[name])), reply_to=msg_id)
             return None
         if name in ("opgg", "deeplol", "discord"):
-            self.say(self.channel_settings["links"][name], reply_to=msg_id)
+            self.say(self._links()[name], reply_to=msg_id)
             return None
         if name in ("help", "commands"):
             visible = ["hello", "hi", "gm", "gn", "lurk", "unlurk"]
-            if self.league_enabled:
+            if self.league_enabled or self.deadlock_enabled:
                 visible += ["rank"]
             visible += ["session", "record"]
-            if self.league_enabled:
+            if self.league_enabled or self.deadlock_enabled:
                 visible += list(riot.STAT_COMMANDS)
-            visible += [n for n in ("opgg", "deeplol", "discord") if self.channel_settings.get("links", {}).get(n)]
+            visible += [n for n in ("opgg", "deeplol", "discord") if self._links().get(n)]
             self.say("Commands: " + " ".join("!" + c for c in visible), reply_to=msg_id)
             return None
         worker = threading.Thread(target=self._command_worker, args=(name, msg_id), daemon=True)
@@ -422,7 +447,8 @@ class Bot:
 
     def _dlb_help(self, msg_id):
         self.say("Usage: !dlb show | !dlb link opgg|deeplol|discord <url>|off | "
-                "!dlb account add|remove Name#TAG", reply_to=msg_id)
+                "!dlb account add|remove Name#TAG | !dlb steam <SteamID64 or profile link>|off",
+                reply_to=msg_id)
 
     @staticmethod
     def _dlb_url_ok(name, url):
@@ -457,18 +483,29 @@ class Bot:
                 riot_id = self.channel_settings.get("riot_id")
                 ids = [riot_id] if isinstance(riot_id, str) and riot_id else []
             accounts = ", ".join(ids) if ids else "-"
-            links = self.channel_settings.get("links", {}) or {}
+            links = self._links()
             def shown(key):
                 value = links.get(key)
                 return value if isinstance(value, str) and value else "-"
-            self.say("Settings: accounts: %s | opgg: %s | deeplol: %s | discord: %s"
-                     % (accounts, shown("opgg"), shown("deeplol"), shown("discord")), reply_to=msg_id)
+            dl = self.channel_settings.get("deadlock")
+            deadlock_id = "-"
+            if isinstance(dl, dict):
+                try:
+                    deadlock_id = str(deadlock.to_account_id(dl.get("steam_id")))
+                except Exception:
+                    deadlock_id = "-"
+            self.say("Settings: accounts: %s | opgg: %s | deeplol: %s | discord: %s | deadlock: %s"
+                     % (accounts, shown("opgg"), shown("deeplol"), shown("discord"), deadlock_id),
+                     reply_to=msg_id)
             return
         if sub == "link":
             self._dlb_link(args[1:], msg_id)
             return
         if sub == "account":
             self._dlb_account(args[1:], msg_id)
+            return
+        if sub == "steam":
+            self._dlb_steam(args[1:], msg_id)
             return
         self._dlb_help(msg_id)
 
@@ -478,7 +515,7 @@ class Bot:
             return
         name = args[0].lower()
         value = " ".join(args[1:])
-        links = dict(self.channel_settings.get("links", {}) or {})
+        links = dict(self._links())
         entry = dict(self.channel_settings)
         if value.lower() == "off":
             if name not in links:
@@ -550,11 +587,68 @@ class Bot:
         self.say("Saved. Restarting in a few seconds to track the new account list.", reply_to=msg_id)
         self.request_restart()
 
+    def _dlb_steam(self, args, msg_id):
+        if not args:
+            self._dlb_help(msg_id)
+            return
+        if args[0].lower() == "off":
+            entry = dict(self.channel_settings)
+            if "deadlock" not in entry:
+                self.say("Removed Deadlock account.", reply_to=msg_id)   # nothing to remove, no restart
+                return
+            entry.pop("deadlock", None)
+            if not save_channel_settings(self.channels_path, self.channel, entry):
+                self.say("Not saved: settings file is damaged", reply_to=msg_id)
+                return
+            self.channel_settings.pop("deadlock", None)
+            self.say("Removed Deadlock account. Restarting in a few seconds.", reply_to=msg_id)
+            self.request_restart()
+            return
+        value = " ".join(args)
+        acc = deadlock.parse_steam_input(value)
+        if acc is None:
+            self.say("Not saved: use your SteamID64 or a steamcommunity.com/profiles/... link", reply_to=msg_id)
+            return
+        entry = dict(self.channel_settings)
+        entry["deadlock"] = {"steam_id": str(acc)}
+        if not save_channel_settings(self.channels_path, self.channel, entry):
+            self.say("Not saved: settings file is damaged", reply_to=msg_id)
+            return
+        self.channel_settings["deadlock"] = {"steam_id": str(acc)}
+        print("Settings changed by %s: deadlock account %s [#%s]" % (self.channel, acc, self.channel))
+        self.say("Saved. Restarting in a few seconds to track Deadlock.", reply_to=msg_id)
+        self.request_restart()
+
     def _command_worker(self, name, msg_id=None):
         try:
             if name == "rank":
-                rank = riot.get_ranked_solo(self._puuid())
-                self.say(riot.format_rank(rank), reply_to=msg_id)
+                if self._use_deadlock():
+                    acc = deadlock.to_account_id(self.channel_settings["deadlock"]["steam_id"])
+                    data = deadlock.get_rank(acc)
+                    try:
+                        history = deadlock.get_match_history(acc)
+                    except Exception:
+                        history = None
+                    try:
+                        season = deadlock.get_current_season()
+                    except Exception:
+                        season = None
+                    self.say(deadlock.format_deadlock_rank(data, history, season), reply_to=msg_id)
+                else:
+                    rank = riot.get_ranked_solo(self._puuid())
+                    cutoffs = {}
+                    pos = None
+                    if rank and rank.get("tier") in ("MASTER", "GRANDMASTER", "CHALLENGER"):
+                        try:
+                            ladder = riot.get_apex_ladder()
+                            cutoffs = ladder
+                            me = self._puuid()
+                            pos = next((i + 1 for i, e in enumerate(ladder.get("entries") or []) if e[1] == me), None)
+                        except Exception:
+                            cutoffs, pos = {}, None
+                    target = riot.next_target(rank, cutoffs) if rank else None
+                    gain = lp_tracker.average_gain(self._lp_file())
+                    self.say(riot.format_full_rank(rank, target, gain, pos), reply_to=msg_id)
             elif name == "record":
                 wins, losses = alltime.totals(self.alltime, self.channel, "league")
                 parts = [alltime.format_alltime(wins, losses, "league")]
@@ -577,6 +671,14 @@ class Bot:
                 text = " · ".join(lines) + " · " + alltime.format_alltime(wins, losses, "league")
                 self.say(text, reply_to=msg_id)
             else:
+                if self._use_deadlock():
+                    with self.lock:
+                        summary = self.last_deadlock_summary
+                    if summary is None:
+                        self.say("No Deadlock game yet this session.", reply_to=msg_id)
+                    else:
+                        self.say(deadlock.format_deadlock_stat(summary, name), reply_to=msg_id)
+                    return
                 summary = self.get_last_summary()
                 text = riot.format_stat(summary, name)
                 tail = personality.stat_tail_pool(summary, name)
@@ -586,6 +688,25 @@ class Bot:
         except Exception as error:
             print("Command !%s failed: %s" % (name, error) + self._tag())
             self.say("Couldn't fetch that right now.", reply_to=msg_id)
+
+    def _record_gain(self, old_rank, new_rank, win):
+        """Record the LP gain of a ranked solo win (1..60 LP) for !rank averaging."""
+        try:
+            if not win or not isinstance(old_rank, dict) or not isinstance(new_rank, dict):
+                return
+            old_w = old_rank.get("wins")
+            new_w = new_rank.get("wins")
+            old_l = old_rank.get("losses")
+            new_l = new_rank.get("losses")
+            if (isinstance(old_w, int) and isinstance(new_w, int)
+                    and isinstance(old_l, int) and isinstance(new_l, int)
+                    and (new_w + new_l) - (old_w + old_l) != 1):
+                return
+            gain = lp_tracker.rank_points(new_rank) - lp_tracker.rank_points(old_rank)
+            if 1 <= gain <= 60:
+                lp_tracker.record_gain(self._lp_file(), gain)
+        except Exception as error:
+            print("Could not record gain: %s" % error + self._tag())
 
     # -- announcing finished games -----------------------------------------
     def announce(self, summary, wait_for_rank, msg_id=None):
@@ -603,6 +724,7 @@ class Bot:
                 else:
                     rank = riot.get_ranked_solo(self._puuid())
                 if rank and wait_for_rank:
+                    self._record_gain(old_rank, rank, summary.get("win"))
                     change_text = lp_tracker.describe_change(old_rank, rank)
                     rank_kind = lp_tracker.rank_change_kind(old_rank, rank)
                     lp_tracker.save_last_rank(self._lp_file(), rank)
@@ -628,7 +750,7 @@ class Bot:
             self.say(deadlock.format_deadlock_post_game(summary), reply_to=msg_id)
             return
         text = deadlock.format_deadlock_post_game(summary)
-        pool_name = personality.egg_pool(summary) or personality.reaction_pool(summary)
+        pool_name = personality.egg_pool(summary) or ("DL_WIN" if summary["win"] else "DL_LOSS")
         text += " \u00b7 " + self.picker.pick(pool_name, personality.POOLS[pool_name])
         if self.picker.rare():
             text += " \u00b7 " + self.picker.pick("RARE_EGG", personality.RARE_EGG)
@@ -645,7 +767,10 @@ class Bot:
                 return None
             self.session_counted.add(summary["match_id"])
             self._last_counted_id = summary["match_id"]
-            mode = "deadlock" if game == "deadlock" else summary.get("mode", "league")
+            if game == "deadlock":
+                mode = "streetbrawl" if summary.get("game_mode") == 4 else "deadlock"
+            else:
+                mode = summary.get("mode", "league")
             if summary.get("remake") or summary.get("not_scored"):
                 result = "remake"
             elif summary["win"]:
@@ -829,7 +954,9 @@ class Bot:
                 self.seen_deadlock_match_id = newest
                 self.deadlock_pending_match_id = None
                 self.deadlock_pending_since = None
-            self.last_deadlock_summary = summary
+            with self.lock:
+                self.last_deadlock_summary = summary
+                self.last_game_kind = "deadlock"
             if not self.dry_run:
                 try:
                     record = self.record_session(summary, game="deadlock")
@@ -894,7 +1021,7 @@ class Bot:
         if old_rank is None:
             return rank
         deadline = time.monotonic() + self.rank_wait
-        while rank == old_rank and time.monotonic() < deadline:
+        while lp_tracker.same_rank(rank, old_rank) and time.monotonic() < deadline:
             if self.stop_event.wait(step):
                 break
             rank = riot.get_ranked_solo(self._puuid())
@@ -1405,8 +1532,11 @@ def run_session_multi(sock, bots, clock=None, sleep=None):
                 if bot is None and len(bots) == 1:
                     bot = next(iter(bots.values()))
                 if bot is not None:
-                    bot.last_badges = privmsg_badges(line)
-                    bot.handle_chat(parsed[0], parsed[1], msg_id=parsed[2])
+                    try:
+                        bot.last_badges = privmsg_badges(line)
+                        bot.handle_chat(parsed[0], parsed[1], msg_id=parsed[2])
+                    except Exception as error:
+                        print("Chat command error: %s" % error + bot._tag())
 
 
 def run_session(sock, bot, channel):

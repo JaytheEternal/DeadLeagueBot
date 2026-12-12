@@ -92,7 +92,7 @@ check("apex_no_division master line", any_line(personality.MASTER_PROMO, out))
 # 7. commands
 out = OUTS["commands"]
 check("commands hello line", any_line(personality.HELLO, out))
-check("commands ranked solo", "Ranked Solo: Gold II (40 LP)" in out)
+check("commands ranked solo", "Gold II 40LP" in out)
 check("commands no fetch error", "Couldn't fetch" not in out)
 
 # 7b. batch B pools
