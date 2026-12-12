@@ -36,6 +36,8 @@ def summarize(lines):
         "chat_sent": 0,
         "errors": 0,
         "heartbeats": 0,
+        "glued_lines": 0,
+        "channels": {},
         "scenario_lines": 0,
         "first_scenario_line": None,
         "non_routine": []
@@ -55,18 +57,27 @@ def summarize(lines):
 
         result["total_lines"] += 1
 
-        # Remove timestamp if present (HH:MM:SS )
+        # Remove timestamp/date prefix (date, then up to two clock times)
         text = line.strip()
-        if len(text) >= 9 and text[8] == ' ' and text[2] == ':' and text[5] == ':':
-            try:
-                int(text[0:2])
-                int(text[3:5])
-                int(text[6:8])
-                text = text[9:]
-            except ValueError:
-                pass
+        text = re.sub(r"^(\d{4}-\d{2}-\d{2} )?(\d{2}:\d{2}:\d{2} )?(\d{2}:\d{2}:\d{2} )?", "", text, count=1)
 
-        text = re.sub(r" \[#[a-z0-9_]{1,25}\]$", "", text)
+        # Channel tag
+        m = re.search(r" \[#([a-z0-9_]{1,25})\]$", text)
+        chan = None
+        if m:
+            chan = m.group(1)
+            text = text[:m.start()] + text[m.end():]
+
+        # Glued lines: second log entry on the same line
+        is_glued = bool(re.search(r"\S(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2} (HEARTBEAT|Watcher|Spectator|Chat|Poller|Twitch|Deadlock)", text))
+        if is_glued:
+            result["glued_lines"] += 1
+
+        is_game_line = text.startswith("Watcher: new match announced") or text.startswith("Poller: new match announced")
+        is_chat_line = text.startswith("Chat: sent message,")
+        is_error_line = (("error" in text.lower() and "no error" not in text.lower()) or
+                         "Traceback" in text or
+                         " failed" in text.lower())
 
         # Count categories
         if text == "Spectator check: HTTP 404":
@@ -79,21 +90,35 @@ def summarize(lines):
             result["spectator_checks"] += 1
         elif text == "Watcher: started":
             result["sessions"] += 1
-        elif text == "Watcher: new match announced.":
+        elif text.startswith("Watcher: new match announced"):
             result["announced_watcher"] += 1
-        elif text == "Poller: new match announced.":
+        elif text.startswith("Poller: new match announced"):
             result["announced_poller"] += 1
-        elif text.startswith("Chat: sent message,"):
+        elif is_chat_line:
             result["chat_sent"] += 1
         elif "HEARTBEAT" in text:
             result["heartbeats"] += 1
-        elif ("error" in text.lower() and "no error" not in text.lower()) or "Traceback" in text:
+        elif is_error_line:
             result["errors"] += 1
 
+        # Per-channel counts
+        if chan is not None and (is_game_line or is_chat_line or is_error_line):
+            entry = result["channels"].setdefault(chan, {"games": 0, "chat": 0, "errors": 0})
+            if is_game_line:
+                entry["games"] += 1
+            if is_chat_line:
+                entry["chat"] += 1
+            if is_error_line:
+                entry["errors"] += 1
+
         # Check if line is routine
-        is_routine = (text == "Spectator check: HTTP 404" or
-                     text == "Spectator check: HTTP 429" or
-                     "HEARTBEAT" in text)
+        is_routine = (not is_glued and
+                     (text == "Spectator check: HTTP 404" or
+                      text == "Spectator check: HTTP 429" or
+                      "HEARTBEAT" in text or
+                      is_chat_line or
+                      text.startswith("Twitch token OK") or
+                      text == "Mod/VIP check OK"))
         if not is_routine:
             result["non_routine"].append((line_num, line))
 
@@ -117,6 +142,12 @@ def format_report(result):
     lines.append(f"Spectator checks: {result['spectator_checks']} (404: {result['http_404']}, 429: {result['http_429']} = {result['pct_429']}%)")
     lines.append(f"Error lines: {result['errors']}")
     lines.append(f"Heartbeat lines: {result.get('heartbeats', 0)}")
+    lines.append(f"Glued lines (two entries on one line): {result.get('glued_lines', 0)}")
+    if result["channels"]:
+        lines.append("Per channel:")
+        for chan in sorted(result["channels"]):
+            c = result["channels"][chan]
+            lines.append(f"  #{chan}: games {c['games']}, chat {c['chat']}, errors {c['errors']}")
     lines.append("")
     lines.append("Non-routine lines:")
     for line_num, line in result['non_routine']:

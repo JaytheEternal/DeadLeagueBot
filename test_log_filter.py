@@ -40,7 +40,7 @@ assert result["chat_sent"] == 1, f"Expected 1 chat message, got {result['chat_se
 assert result["errors"] == 1, f"Expected 1 error line, got {result['errors']}"
 
 # Check non_routine lines
-assert len(result["non_routine"]) == 10, f"Expected 10 non-routine lines, got {len(result['non_routine'])}"
+assert len(result["non_routine"]) == 9, f"Expected 9 non-routine lines, got {len(result['non_routine'])}"
 
 # Verify routine lines are NOT in non_routine
 for line_num, line in result["non_routine"]:
@@ -111,7 +111,7 @@ assert mixed_result["first_scenario_line"] == 3, f"Expected first scenario line 
 assert mixed_result["total_lines"] == 2, f"Expected 2 counted lines, got {mixed_result['total_lines']}"
 assert mixed_result["chat_sent"] == 1, f"Expected 1 chat line, got {mixed_result['chat_sent']}"
 assert mixed_result["sessions"] == 1, f"Expected 1 session, got {mixed_result['sessions']}"
-assert len(mixed_result["non_routine"]) == 2, f"Expected 2 non-routine lines, got {mixed_result['non_routine']}"
+assert len(mixed_result["non_routine"]) == 1, f"Expected 1 non-routine lines, got {mixed_result['non_routine']}"
 mixed_report = log_filter.format_report(mixed_result)
 expected_warning = "WARNING: 2 SCENARIO (fake game) lines found, first at line 3. This is NOT a pure live log; they are left out of every count below."
 assert mixed_report.splitlines()[0] == expected_warning, f"Wrong first report line: {mixed_report.splitlines()[0]}"
