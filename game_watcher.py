@@ -16,6 +16,7 @@ class GameWatcher:
         self.retries = retries
         self.retry_delay = retry_delay
         self.label = None
+        self.last_queue_id = None
 
     def _make_request(self, url):
         req = urllib.request.Request(url, headers={"X-Riot-Token": self.api_key, "User-Agent": "DeadLeagueBot/1.0"})
@@ -106,7 +107,13 @@ class GameWatcher:
                % (self.platform, self.puuid))
         req = urllib.request.Request(url, headers={"X-Riot-Token": self.api_key, "User-Agent": "DeadLeagueBot/1.0"})
         try:
-            urllib.request.urlopen(req, timeout=timeout_seconds)
+            resp = urllib.request.urlopen(req, timeout=timeout_seconds)
+            try:
+                body = json.loads(resp.read().decode(errors="ignore"))
+            except Exception:
+                body = None
+            qid = body.get("gameQueueConfigId") if isinstance(body, dict) else None
+            self.last_queue_id = qid if isinstance(qid, int) and not isinstance(qid, bool) else None
             return True
         except Exception as e:
             kind = "HTTP %s" % e.code if isinstance(e, urllib.error.HTTPError) else type(e).__name__

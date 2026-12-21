@@ -246,6 +246,7 @@ class Bot:
         self.session_losses = 0
         self.session_remakes = 0
         self.session_counted = set()         # match ids already counted, so a game is never counted twice
+        self.session_last_game = None        # time.time() of the last counted game; None before any game
         self.pending_message = None          # a chat message that failed to send; it is retried first
         self.post_failures = {}              # (game, match_id) -> failed post try count
         self.picker = personality.LinePicker()  # picks the chat flavour lines
@@ -658,6 +659,8 @@ class Bot:
                         parts.append(alltime.format_alltime(wins, losses, g))
                 self.say(" · ".join(parts), reply_to=msg_id)
             elif name == "session":
+                with self.lock:
+                    self._expire_session(time.time())
                 lines = []
                 if self.session_wins or self.session_losses or self.session_remakes:
                     lines.append(riot.format_session_record(self.session_wins, self.session_losses, self.session_remakes))
@@ -760,11 +763,29 @@ class Bot:
         text = line + " \u00b7 " + text
         self.say(text, reply_to=msg_id)
 
-    def record_session(self, summary, msg_id=None, game="league"):
+    def _expire_session(self, now):
+        """Reset the tallies when no counted game happened for SESSION_GAP_SECONDS. Caller holds self.lock."""
+        if self.session_last_game is None:
+            return False
+        if now - self.session_last_game < SESSION_GAP_SECONDS:
+            return False
+        self.session_wins = 0
+        self.session_losses = 0
+        self.session_remakes = 0
+        self.session_streak = 0
+        self.mode_sessions = {}
+        print("Session reset: no game for 3+ hours" + self._tag())
+        return True
+
+    def record_session(self, summary, msg_id=None, game="league", now=None):
         """Count one live-announced game in the Session Record. Returns the record line, or None if this match was already counted."""
+        if now is None:
+            now = time.time()
         with self.lock:
             if summary["match_id"] in self.session_counted:
                 return None
+            self._expire_session(now)
+            self.session_last_game = now
             self.session_counted.add(summary["match_id"])
             self._last_counted_id = summary["match_id"]
             if game == "deadlock":
@@ -897,6 +918,7 @@ class Bot:
             self.session_streak = counts["streak"]
             self.mode_sessions = dict(mode_sessions)
             self.session_counted = set(counted)
+            self.session_last_game = lgt
             print("Session restored: %dW %dL %dR" % (self.session_wins, self.session_losses,
                                                      self.session_remakes) + self._tag())
         except Exception:
@@ -1163,6 +1185,7 @@ class Bot:
         watcher.label = self.channel
         watcher.api_key = self._current_riot_key()
         watcher.poll_seconds = SPECTATOR_INGAME_SECONDS
+        print("Watcher: now watching %s" % self.riot_id + self._tag())
         return (watcher, self.riot_id)
 
     def watch_live_game(self):
@@ -1201,7 +1224,9 @@ class Bot:
                         return
                     continue
                 print("Watcher: in game, waiting for it to end..." + self._tag())
-                print(time.strftime("%H:%M:%S"), "Watcher: game detected" + self._tag())
+                qid = getattr(watcher, "last_queue_id", None)
+                detail = " (queue %d)" % qid if isinstance(qid, int) else ""
+                print(time.strftime("%H:%M:%S"), "Watcher: game detected" + detail + self._tag())
                 result = watcher.wait_for_game_end(timeout_seconds=4 * 3600)
                 print(time.strftime("%H:%M:%S"), "Watcher: game end result: %s%s" % (result, self._tag()))
                 if result.get("detected") == "not_in_game":

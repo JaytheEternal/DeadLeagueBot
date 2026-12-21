@@ -63,7 +63,7 @@ class LogWriter:
         self.alerts = alerts
         self.clock = clock
         self.encoding = "utf-8"
-        self._buffer = ""
+        self._buffers = {}  # thread ident -> partial line; one buffer per thread
         self._lock = threading.Lock()
 
     def isatty(self):
@@ -82,9 +82,14 @@ class LogWriter:
             except Exception:
                 pass
             try:
-                self._buffer += text
-                parts = self._buffer.split("\n")
-                self._buffer = parts.pop()  # incomplete tail stays buffered
+                key = threading.get_ident()
+                buf = self._buffers.get(key, "") + text
+                parts = buf.split("\n")
+                tail = parts.pop()  # incomplete tail stays buffered for this thread
+                if tail:
+                    self._buffers[key] = tail
+                else:
+                    self._buffers.pop(key, None)
                 for line in parts:
                     if not line.strip():
                         continue
