@@ -54,7 +54,7 @@ REGIONAL_ROUTING = {
 RANKED_SOLO_QUEUE_ID = 420
 ARAM_QUEUE_IDS = (450, 65, 100, 720)
 MAYHEM_QUEUE_IDS = (2400,)
-ARENA_QUEUE_IDS = (1700, 1710)
+ARENA_QUEUE_IDS = (1700, 1710, 1750)
 MODE_LABELS = {"aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena"}
 SESSION_NAMES = {"aram": "ARAM", "mayhem": "ARAM: Mayhem", "arena": "Arena", "deadlock": "Deadlock", "streetbrawl": "Street Brawl"}
 CHANNEL = "CHANNEL"
@@ -274,7 +274,7 @@ def summarize_match(match, puuid):
     cs_per_min = round(cs / minutes, 1) if minutes > 0 else 0.0
 
     # Kill participation = (kills + assists) / team's total kills.
-    # Arena: the "team" is the player's duo (same playerSubteamId). Otherwise: same teamId.
+    # Arena: the "team" is the player's duo or trio (same playerSubteamId). Otherwise: same teamId.
     mode = game_mode(info.get("queueId"))
     team_id = player.get("teamId")
     if mode == "arena":
