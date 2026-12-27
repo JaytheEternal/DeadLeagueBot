@@ -51,6 +51,10 @@ Only the broadcaster can use these; the bot ignores them from mods and viewers. 
 | `!dlb link opgg <url>` (also `deeplol`, `discord`), or `!dlb link opgg off` | Sets or clears the link for `!opgg` and the others |
 | `!dlb steam <SteamID64 or profile link>` | Turns on Deadlock tracking for your Steam account |
 | `!dlb steam off` | Turns Deadlock tracking off |
+| `!dlb on\|off <switch>` | Turns a part of the bot on or off |
+| `!dlb preset louis` | Turns off `!rank`, `!kda` and `!help`, for channels where another bot already answers them |
+
+Everything is on by default. The switches are `lolrecaps` (League game recaps), `lolrank` (`!rank` for League), `lolkda` (`!kda` for League), `lolstats` (`!cs`, `!kp`, `!damage`, `!vision`, `!stats` for League), `dlrecaps` (Deadlock game recaps), `dlstats` (`!rank` and stats for Deadlock), `session` (`!session`, `!record`), `greetings` (`!hello`, `!hi`, `!gm`, `!gn`, `!lurk`, `!unlurk`) and `help` (`!help`, `!commands`). Switching something off only stops the chat message. Games are still counted.
 
 For `!dlb steam`, use your SteamID64 (17 digits, starting with 7656119) or a profile link of the form
 `https://steamcommunity.com/profiles/<SteamID64>`. Custom profile links (`/id/yourname`) don't work; any SteamID
