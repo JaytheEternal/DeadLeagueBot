@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // A Cloudflare Pages project: the free address is <name>.pages.dev.
+  "name": "deadleaguebot",
+  "pages_build_output_dir": "./public",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    // The page's one address. To move to another domain, change it here, in the Twitch app's redirect URL
+    // (<address>/auth/callback) and in SETTINGS_URL in the bot's .env.
+    "PUBLIC_URL": "https://deadleaguebot.pages.dev",
+    // Public: it is part of the login link.
+    "TWITCH_CLIENT_ID": "TO-BE-FILLED-IN"
+  },
+  // Secrets, typed by the owner with "npx wrangler pages secret put NAME", never in this file:
+  //   TWITCH_CLIENT_SECRET   from the Twitch app "DeadLeagueBot Settings"
+  //   SYNC_KEY               32+ characters, the same value as SETTINGS_SYNC_KEY in the bot's .env
+  "d1_databases": [
+    { "binding": "DB", "database_name": "deadleaguebot-settings", "database_id": "d5187628-9755-46c3-9878-101197bbbe8c", "migrations_dir": "migrations" }
+  ]
+}
