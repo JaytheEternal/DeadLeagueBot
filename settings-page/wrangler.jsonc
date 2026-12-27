@@ -9,7 +9,7 @@
     // (<address>/auth/callback) and in SETTINGS_URL in the bot's .env.
     "PUBLIC_URL": "https://deadleaguebot.pages.dev",
     // Public: it is part of the login link.
-    "TWITCH_CLIENT_ID": "TO-BE-FILLED-IN"
+    "TWITCH_CLIENT_ID": "qo5d72j2vyvd1abvsszb9t9o4da2fh"
   },
   // Secrets, typed by the owner with "npx wrangler pages secret put NAME", never in this file:
   //   TWITCH_CLIENT_SECRET   from the Twitch app "DeadLeagueBot Settings"
