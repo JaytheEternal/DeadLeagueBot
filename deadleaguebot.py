@@ -76,6 +76,14 @@ DLB_COOLDOWN_SECONDS = 3      # one !dlb per channel per 3 seconds
 RESTART_AFTER_SAVE_SECONDS = 5  # let the restart reply be sent before exit(4)
 CHANNELS_LOCK = threading.Lock()   # read-modify-write of channels.json, shared by every channel's Bot
 DLB_LINK_HOSTS = {"opgg": ("op.gg",), "deeplol": ("deeplol.gg",), "discord": ("discord.gg", "discord.com")}
+SWITCH_NAMES = ("lolrecaps", "lolrank", "lolkda", "lolstats", "dlrecaps", "dlstats", "session", "greetings", "help")
+DLB_PRESETS = { "louis": ("lolrank", "lolkda", "help") }   # what LouisGameDev's bot already answers
+LOL_SWITCH = { "rank": "lolrank", "kda": "lolkda", "stats": "lolstats", "cs": "lolstats",
+               "kp": "lolstats", "damage": "lolstats", "vision": "lolstats" }
+DLB_USAGE = ("Usage: !dlb show | !dlb on|off <switch> | !dlb preset louis | "
+             "!dlb link opgg|deeplol|discord <url>|off | !dlb account add|remove Name#TAG | "
+             "!dlb steam <SteamID64 or profile link>|off")
+DLB_SWITCHES = "Switches: " + ", ".join(SWITCH_NAMES) + ". Use !dlb on|off <switch>"
 DLB_RIOT_ID_RE = re.compile(r"^[^#\s]{3,16}#[A-Za-z0-9]{2,5}$")
 
 
@@ -337,13 +345,30 @@ class Bot:
             self.last_summary = summary
             self.last_game_kind = "league"
 
-    def _use_deadlock(self):
+    def switch_on(self, name):
+        """True unless channel_settings['switches'][name] is the boolean False; never raises."""
+        settings = getattr(self, "channel_settings", None) or {}
+        switches = settings.get("switches")
+        if not isinstance(switches, dict):
+            return True
+        return switches.get(name) is not False
+
+    def _say_if(self, switch, text, reply_to=None):
+        if self.switch_on(switch):
+            self.say(text, reply_to=reply_to)
+
+    def _use_deadlock(self, name="rank"):
         if not self.deadlock_enabled:
             return False
         if not self.league_enabled:
             return True
         with self.lock:
-            return self.last_game_kind == "deadlock"
+            if self.last_game_kind == "deadlock":
+                return True
+            if self.last_game_kind is None and self.switch_on("dlstats") \
+                    and not self.switch_on(LOL_SWITCH.get(name, name)):
+                return True
+            return False
 
     def get_last_summary(self):
         with self.lock:
@@ -383,6 +408,18 @@ class Bot:
             return None
         if not self.league_enabled and not self.deadlock_enabled and (name == "rank" or name in riot.STAT_COMMANDS):
             return None
+        if name in ("hello", "hi", "gm", "gn", "lurk", "unlurk") and not self.switch_on("greetings"):
+            return None
+        if name in ("session", "record") and not self.switch_on("session"):
+            return None
+        if name in ("help", "commands") and not self.switch_on("help"):
+            return None
+        if name == "rank" or name in riot.STAT_COMMANDS:
+            if self._use_deadlock(name):
+                if not self.switch_on("dlstats"):
+                    return None
+            elif not self.switch_on(LOL_SWITCH.get(name, name)):
+                return None
         if name in ("opgg", "deeplol", "discord"):
             if not self._links().get(name):
                 return None
@@ -418,12 +455,16 @@ class Bot:
             self.say(self._links()[name], reply_to=msg_id)
             return None
         if name in ("help", "commands"):
-            visible = ["hello", "hi", "gm", "gn", "lurk", "unlurk"]
-            if self.league_enabled or self.deadlock_enabled:
-                visible += ["rank"]
-            visible += ["session", "record"]
-            if self.league_enabled or self.deadlock_enabled:
-                visible += list(riot.STAT_COMMANDS)
+            visible = ["hello", "hi", "gm", "gn", "lurk", "unlurk"] if self.switch_on("greetings") else []
+            rank_ok = (self.league_enabled and self.switch_on("lolrank")) or (self.deadlock_enabled and self.switch_on("dlstats"))
+            if rank_ok:
+                visible.append("rank")
+            if self.switch_on("session"):
+                visible += ["session", "record"]
+            for cmd in riot.STAT_COMMANDS:
+                if (self.league_enabled and self.switch_on(LOL_SWITCH.get(cmd, cmd))) or \
+                        (self.deadlock_enabled and self.switch_on("dlstats")):
+                    visible.append(cmd)
             visible += [n for n in ("opgg", "deeplol", "discord") if self._links().get(n)]
             self.say("Commands: " + " ".join("!" + c for c in visible), reply_to=msg_id)
             return None
@@ -447,9 +488,7 @@ class Bot:
         threading.Thread(target=_run, daemon=True).start()
 
     def _dlb_help(self, msg_id):
-        self.say("Usage: !dlb show | !dlb link opgg|deeplol|discord <url>|off | "
-                "!dlb account add|remove Name#TAG | !dlb steam <SteamID64 or profile link>|off",
-                reply_to=msg_id)
+        self.say(DLB_USAGE, reply_to=msg_id)
 
     @staticmethod
     def _dlb_url_ok(name, url):
@@ -463,6 +502,58 @@ class Bot:
             return False
         host = host.lower()
         return any(host == h or host.endswith("." + h) for h in DLB_LINK_HOSTS.get(name, ()))
+
+    def _dlb_switch(self, sub, args, msg_id):
+        if len(args) < 2:
+            self.say(DLB_SWITCHES, reply_to=msg_id)
+            return
+        name = args[1].lower()
+        if name not in SWITCH_NAMES:
+            self.say(DLB_SWITCHES, reply_to=msg_id)
+            return
+        entry = dict(self.channel_settings)
+        switches = entry.get("switches")
+        switches = dict(switches) if isinstance(switches, dict) else {}
+        if sub == "off":
+            switches[name] = False
+            entry["switches"] = switches
+        else:
+            switches.pop(name, None)
+            if switches:
+                entry["switches"] = switches
+            else:
+                entry.pop("switches", None)
+        if not save_channel_settings(self.channels_path, self.channel, entry):
+            self.say("Not saved: settings file is damaged", reply_to=msg_id)
+            return
+        if switches:
+            self.channel_settings["switches"] = switches
+        else:
+            self.channel_settings.pop("switches", None)
+        word = "off" if sub == "off" else "on"
+        print("Settings changed by %s: %s %s [#%s]" % (self.channel, name, word, self.channel))
+        self.say("Saved: %s is now %s." % (name, word), reply_to=msg_id)
+
+    def _dlb_preset(self, args, msg_id):
+        if not args:
+            self._dlb_help(msg_id)
+            return
+        preset = DLB_PRESETS.get(args[0].lower())
+        if not preset:
+            self._dlb_help(msg_id)
+            return
+        entry = dict(self.channel_settings)
+        switches = entry.get("switches")
+        switches = dict(switches) if isinstance(switches, dict) else {}
+        for name in preset:
+            switches[name] = False
+        entry["switches"] = switches
+        if not save_channel_settings(self.channels_path, self.channel, entry):
+            self.say("Not saved: settings file is damaged", reply_to=msg_id)
+            return
+        self.channel_settings["switches"] = switches
+        print("Settings changed by %s: preset %s off [#%s]" % (self.channel, args[0].lower(), self.channel))
+        self.say("Saved: %s preset turned off %s." % (args[0].lower(), ", ".join(preset)), reply_to=msg_id)
 
     def _handle_dlb(self, args, badges, now, msg_id):
         """!dlb subcommands. Broadcaster only; one use per channel per DLB_COOLDOWN_SECONDS."""
@@ -495,9 +586,18 @@ class Bot:
                     deadlock_id = str(deadlock.to_account_id(dl.get("steam_id")))
                 except Exception:
                     deadlock_id = "-"
-            self.say("Settings: accounts: %s | opgg: %s | deeplol: %s | discord: %s | deadlock: %s"
-                     % (accounts, shown("opgg"), shown("deeplol"), shown("discord"), deadlock_id),
-                     reply_to=msg_id)
+            text = ("Settings: accounts: %s | opgg: %s | deeplol: %s | discord: %s | deadlock: %s"
+                    % (accounts, shown("opgg"), shown("deeplol"), shown("discord"), deadlock_id))
+            off = [n for n in SWITCH_NAMES if not self.switch_on(n)]
+            if off:
+                text += " | off: " + ", ".join(off)
+            self.say(text, reply_to=msg_id)
+            return
+        if sub == "on" or sub == "off":
+            self._dlb_switch(sub, args, msg_id)
+            return
+        if sub == "preset":
+            self._dlb_preset(args[1:], msg_id)
             return
         if sub == "link":
             self._dlb_link(args[1:], msg_id)
@@ -623,7 +723,7 @@ class Bot:
     def _command_worker(self, name, msg_id=None):
         try:
             if name == "rank":
-                if self._use_deadlock():
+                if self._use_deadlock(name):
                     acc = deadlock.to_account_id(self.channel_settings["deadlock"]["steam_id"])
                     data = deadlock.get_rank(acc)
                     try:
@@ -674,7 +774,7 @@ class Bot:
                 text = " · ".join(lines) + " · " + alltime.format_alltime(wins, losses, "league")
                 self.say(text, reply_to=msg_id)
             else:
-                if self._use_deadlock():
+                if self._use_deadlock(name):
                     with self.lock:
                         summary = self.last_deadlock_summary
                     if summary is None:
@@ -714,7 +814,7 @@ class Bot:
     # -- announcing finished games -----------------------------------------
     def announce(self, summary, wait_for_rank, msg_id=None):
         if summary["remake"]:
-            self.say(riot.format_remake(summary, tail=self.picker.pick("REMAKE", personality.REMAKE)), reply_to=msg_id)
+            self._say_if("lolrecaps", riot.format_remake(summary, tail=self.picker.pick("REMAKE", personality.REMAKE)), reply_to=msg_id)
             return
         rank = None
         change_text = ""
@@ -746,11 +846,11 @@ class Bot:
         line = self.picker.pick(pool, personality.POOLS[pool]).replace("{s}", "@" + self._mention())
         line = riot.format_post_game_with_length_rule(line, text, MAX_CHAT_LENGTH, self._mention())
         text = line + " \u00b7 " + text
-        self.say(text, reply_to=msg_id)
+        self._say_if("lolrecaps", text, reply_to=msg_id)
 
     def announce_deadlock(self, summary, msg_id=None):
         if summary.get("not_scored"):
-            self.say(deadlock.format_deadlock_post_game(summary), reply_to=msg_id)
+            self._say_if("dlrecaps", deadlock.format_deadlock_post_game(summary), reply_to=msg_id)
             return
         text = deadlock.format_deadlock_post_game(summary)
         pool_name = personality.egg_pool(summary) or ("DL_WIN" if summary["win"] else "DL_LOSS")
@@ -761,7 +861,7 @@ class Bot:
         line = self.picker.pick(pool, personality.POOLS[pool]).replace("{s}", "@" + self.streamer)
         line = riot.format_post_game_with_length_rule(line, text, MAX_CHAT_LENGTH, self.streamer)
         text = line + " \u00b7 " + text
-        self.say(text, reply_to=msg_id)
+        self._say_if("dlrecaps", text, reply_to=msg_id)
 
     def _expire_session(self, now):
         """Reset the tallies when no counted game happened for SESSION_GAP_SECONDS. Caller holds self.lock."""
@@ -989,7 +1089,7 @@ class Bot:
                 record = None
             try:
                 self.announce_deadlock(summary)
-                if record:
+                if record and self.switch_on("dlrecaps") and self.switch_on("session"):
                     self.say(record)
             except Exception as error:
                 key = ("deadlock", newest)
@@ -1154,7 +1254,7 @@ class Bot:
                 record = None
         try:
             self.announce(summary, wait_for_rank=True)
-            if record:
+            if record and self.switch_on("lolrecaps") and self.switch_on("session"):
                 self.say(record)
         except Exception as error:
             key = ("lol", match_id)

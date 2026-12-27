@@ -64,7 +64,8 @@ def say(bot, text, now, broadcaster=True):
                     badges=({ "broadcaster" } if broadcaster else set()), now=now)
 
 
-HELP = ("Usage: !dlb show | !dlb link opgg|deeplol|discord <url>|off"
+HELP = ("Usage: !dlb show | !dlb on|off <switch> | !dlb preset louis"
+        " | !dlb link opgg|deeplol|discord <url>|off"
         " | !dlb account add|remove Name#TAG"
         " | !dlb steam <SteamID64 or profile link>|off")
 
