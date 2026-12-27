@@ -8,7 +8,8 @@ Run:
 Needs riot.py in the same folder, and a .env file with:
     BOT_TOKEN, BOT_NAME, CHANNEL, RIOT_API_KEY, RIOT_ID, RIOT_REGION
 
-Optional: EXTRA_CHANNELS (comma list of more chats); per-channel riot_id / streamer / links / deadlock in channels.json
+Optional: EXTRA_CHANNELS (comma list of more chats); per-channel riot_id / streamer / links / deadlock in channels.json;
+SETTINGS_URL / SETTINGS_SYNC_KEY (settings page)
 
 Standard library only.
 """
@@ -36,6 +37,7 @@ import game_watcher
 import deadlock
 import twitch_auth
 import botlog
+import web_settings
 
 # ---------------------------------------------------------------------------
 # Settings you may want to change
@@ -75,6 +77,7 @@ ALLTIME_LOCK = threading.Lock()   # one lock for the shared all-time file, used 
 DLB_COOLDOWN_SECONDS = 3      # one !dlb per channel per 3 seconds
 RESTART_AFTER_SAVE_SECONDS = 5  # let the restart reply be sent before exit(4)
 CHANNELS_LOCK = threading.Lock()   # read-modify-write of channels.json, shared by every channel's Bot
+SETTINGS_LOCK = threading.RLock()
 DLB_LINK_HOSTS = {"opgg": ("op.gg",), "deeplol": ("deeplol.gg",), "discord": ("discord.gg", "discord.com")}
 SWITCH_NAMES = ("lolrecaps", "lolrank", "lolkda", "lolstats", "dlrecaps", "dlstats", "session", "greetings", "help")
 DLB_PRESETS = { "louis": ("lolrank", "lolkda", "help") }   # what LouisGameDev's bot already answers
@@ -402,7 +405,8 @@ class Bot:
             now = time.monotonic() if now is None else now
             if badges is None:
                 badges = getattr(self, "last_badges", None) or set()
-            self._handle_dlb(parts[1:], badges, now, msg_id)
+            with SETTINGS_LOCK:
+                self._handle_dlb(parts[1:], badges, now, msg_id)
             return None
         if name not in COMMANDS:
             return None
@@ -486,6 +490,34 @@ class Bot:
             os._exit(4)
 
         threading.Thread(target=_run, daemon=True).start()
+
+    # -- settings page -------------------------------------------------------
+    def web_report(self):
+        """Four-key report of this bot's settings for the settings page, under SETTINGS_LOCK."""
+        with SETTINGS_LOCK:
+            return web_settings.report(self.channel_settings, self.riot_ids, self.riot_id)
+
+    def apply_web_edit(self, field, value):
+        """Apply one edit from the settings page. Returns (ok, reason); nothing is said in chat."""
+        with SETTINGS_LOCK:
+            if self.channels_path is None:
+                return (False, "not_saved")
+            ok, reason, new_entry, restart = web_settings.plan_edit(
+                self.channel_settings, self.riot_ids, self.riot_id, field, value, self._dlb_url_ok)
+            if not ok:
+                return (False, reason)
+            if new_entry == self.channel_settings:
+                return (True, None)
+            if not save_channel_settings(self.channels_path, self.channel, new_entry):
+                return (False, "not_saved")
+            self.channel_settings = new_entry
+            if field == "accounts":
+                self.riot_ids = list(new_entry["riot_ids"])
+                self.riot_id = new_entry["riot_id"]
+            print("Settings changed on the page: %s [#%s]" % (field, self.channel))
+            if restart:
+                self.request_restart()
+            return (True, None)
 
     def _dlb_help(self, msg_id):
         self.say(DLB_USAGE, reply_to=msg_id)
@@ -1758,6 +1790,8 @@ def main():
         watcher_thread.start()
     validate_thread = threading.Thread(target=tm.validate_loop, args=(stop_event,), daemon=True)
     validate_thread.start()
+    web_settings.start(bots, env.get("SETTINGS_URL") or os.getenv("SETTINGS_URL"),
+                       env.get("SETTINGS_SYNC_KEY") or os.getenv("SETTINGS_SYNC_KEY"), stop_event)
 
     try:
         while True:
