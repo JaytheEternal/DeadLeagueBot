@@ -17,7 +17,7 @@ input[type=checkbox] { appearance: none; flex: none; width: 44px; height: 24px; 
 input[type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
 input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::after { left: 23px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; text-decoration: none; }
+button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; text-decoration: none; white-space: nowrap; }
 .primary { background: var(--accent); border-color: var(--accent); color: #1b1406; } button:disabled { opacity: .5; cursor: default; }
 .note { font-size: 14px; margin: 4px 0 0; } .note.bad, .bad { color: var(--bad); } .note.wait { color: var(--accent); } .good { color: var(--good); }
 #bar { position: fixed; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line); }
