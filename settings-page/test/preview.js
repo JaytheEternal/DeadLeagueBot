@@ -8,7 +8,8 @@ import { fakeEnv } from "./fake-env.js";
 const SITE = "http://localhost:8799";
 const env = { ...fakeEnv(), PUBLIC_URL: SITE };
 const TOKEN = "a".repeat(64);
-const settings = { accounts: ["Example Player#NA1"], links: { opgg: "https://op.gg/example" }, steam: null, switches: {} };
+const settings = { accounts: ["Example Player#NA1"], links: { opgg: "https://op.gg/example" }, steam: null, switches: {},
+  socials: [], discordall: false, timers: [], commands: [] };
 const callBot = async (results) => (await worker.fetch(new Request(SITE + "/bot/sync", {
   method: "POST", headers: { Authorization: "Bearer " + env.SYNC_KEY },
   body: JSON.stringify({ v: 1, channels: { examplestreamer: settings }, results }),

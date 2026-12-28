@@ -10,7 +10,7 @@ h1 { font-size: 24px; margin: 0; } h2 { font-size: 18px; margin: 0 0 4px; }
 p { margin: 0 0 12px; } .dim { color: var(--dim); font-size: 14px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
-#louis { margin: 12px 0 8px; } .row label { flex: 1; } .row small { display: block; color: var(--dim); font-size: 14px; }
+#socialspreview { margin: 16px 0; } #louis { margin: 12px 0 8px; } .row label { flex: 1; } .row small { display: block; color: var(--dim); font-size: 14px; }
 .field { padding: 8px 0; } .field label { display: block; margin-bottom: 4px; }
 input[type=text] { width: 100%; padding: 10px 12px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 input[type=checkbox] { appearance: none; flex: none; width: 44px; height: 24px; margin: 0; border-radius: 12px; background: #4a5160; position: relative; cursor: pointer; }
@@ -23,6 +23,15 @@ button, .button { display: inline-block; font: inherit; font-weight: 600; paddin
 #bar { position: fixed; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line); }
 #bar div { max-width: 680px; margin: 0 auto; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .account { display: flex; gap: 8px; margin-bottom: 8px; }
+.pair { display: flex; gap: 8px; margin-bottom: 8px; } .pair .short { flex: 0 0 130px; width: 130px; }
+.item { border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; }
+.item .top { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+textarea { display: block; width: 100%; min-height: 76px; padding: 10px 12px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+input[type=number], select { padding: 8px 10px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; } input[type=number] { width: 84px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; } .small { padding: 4px 10px; font-size: 14px; font-weight: 500; } .right { margin-left: auto; }
+.chat { background: var(--bg); border-left: 3px solid var(--accent); padding: 8px 12px; margin: 8px 0; font-size: 14px; overflow-wrap: anywhere; } .chat b { color: var(--accent); }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); } .version { margin-bottom: 14px; }
+@media (max-width: 480px) { .pair { flex-wrap: wrap; } .pair .short { flex: 1 1 100%; } }
 `;
 
 const BODY = `
@@ -48,6 +57,16 @@ const BODY = `
   <section><h2>Deadlock account</h2><p class="dim">Your SteamID64 or steamcommunity.com/profiles link. Leave it empty to turn Deadlock off. The bot restarts to apply this.</p>
     <input type="text" id="steam" aria-label="Deadlock account" maxlength="100" autocomplete="off"><p class="note" data-note="steam"></p></section>
   <section><h2>Links</h2><p class="dim">What the bot answers to these commands. Leave one empty to turn it off.</p><div id="links"></div></section>
+  <div id="newer" hidden>
+  <section><h2>My socials</h2><p class="dim">Enter each link once. !socials, your timed messages and your commands all use this list.</p>
+    <div id="socials"></div><button type="button" id="addsocial">Add link</button><p class="note" data-note="socials"></p>
+    <div class="chat" id="socialspreview" hidden></div>
+    <div class="row" id="discordrow"><label for="discordall">Show all socials on !discord<small>When off, !discord shows only your Discord link</small></label><input type="checkbox" role="switch" id="discordall"></div></section>
+  <section><h2>Timed messages</h2><p class="dim">The bot posts these in your chat on a timer. If another bot already posts the same thing, turn it off there so chat doesn't see it twice.</p>
+    <div id="timers"></div><button type="button" id="addtimer">Add timed message</button><p class="note" data-note="timers"></p></section>
+  <section><h2>Your commands</h2><p class="dim">Viewers type the command, the bot replies. Using the name of a built-in command, like !discord, replaces it.</p>
+    <div id="commands"></div><button type="button" id="addcommand">Add command</button><p class="note" data-note="commands"></p></section>
+  </div>
 </form>
 </main>
 <div id="bar" hidden><div><span id="status" role="status"></span><button id="save" class="primary" disabled>Save</button></div></div>
@@ -73,9 +92,17 @@ const REASONS = {
   bad_accounts: "Use Name#TAG, up to 5 accounts, each one once.",
   bad_steam: "Use your SteamID64 or a steamcommunity.com/profiles link.",
   bad_link: "Use an https link to the right site: op.gg, deeplol.gg or discord.",
+  bad_socials: "Check your socials: each needs a name and a full link.",
+  bad_timers: "Check your timed messages.",
+  bad_commands: "Check your commands.",
   not_saved: "The bot couldn't save this. Please tell Jay.",
 };
-let data = null, base = {}, timer = null;
+const INFO = [["socials", "My socials"], ["rank", "Rank"], ["session", "Session"], ["lastgame", "Last game"]];
+const EXAMPLE = { rank: "Gold IV 56 LP", session: "7W 1L", lastgame: "win as Ahri (7/2/9)" };
+const SITES = [["tiktok.com", "TikTok"], ["discord.gg", "Discord"], ["discord.com", "Discord"], ["x.com", "X"], ["twitter.com", "Twitter"],
+  ["youtube.com", "YouTube"], ["youtu.be", "YouTube"], ["instagram.com", "Instagram"], ["bsky.app", "Bluesky"], ["ko-fi.com", "Ko-fi"], ["patreon.com", "Patreon"]];
+const WHO = [["everyone", "Everyone"], ["subs", "Subscribers, VIPs and mods"], ["mods", "Mods only"]];
+let data = null, base = {}, timer = null, newer = false, nextId = 0;
 
 function make(tag, props, ...kids) { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; }
 function show(id, on) { $(id).hidden = !on; }
@@ -104,6 +131,196 @@ function addAccount(value) {
   return input;
 }
 
+// ---- Socials, timed messages and commands ----
+const all = (selector, inside) => [...(inside || document).querySelectorAll(selector)];
+const oneLine = (text) => text.split(/\\s+/).filter(Boolean).join(" ");
+const removeButton = (row, name) => {
+  const b = make("button", { type: "button", textContent: "Remove", onclick: () => { row.remove(); refresh(); } });
+  b.setAttribute("aria-label", "Remove " + name);
+  return b;
+};
+function numberBox(cls, value, min, max, label) {
+  const box = make("input", { type: "number", className: cls, value, min, max });
+  box.setAttribute("aria-label", label);
+  return box;
+}
+function withScheme(url) {
+  url = url.trim();
+  return url && !/^[a-z]+:/i.test(url) ? "https://" + url : url.replace(/^http:/i, "https:");
+}
+function siteName(url) {
+  try {
+    const host = new URL(withScheme(url)).hostname;
+    return (SITES.find(([h]) => host === h || host.endsWith("." + h)) || [])[1] || "";
+  } catch { return ""; }
+}
+
+function addSocial(item) {
+  const name = make("input", { type: "text", className: "short", value: item.name, maxLength: 20, placeholder: "TikTok", autocomplete: "off" });
+  const url = make("input", { type: "text", className: "url", value: item.url, maxLength: 200, placeholder: "https://www.tiktok.com/@you", autocomplete: "off" });
+  name.setAttribute("aria-label", "Name"); url.setAttribute("aria-label", "Link");
+  url.oninput = () => { if (!name.value.trim()) name.value = siteName(url.value); };
+  const row = make("div", { className: "pair" }, name, url);
+  row.append(removeButton(row, "this link"));
+  $("socials").append(row);
+  return url;
+}
+const readSocials = () => all("#socials .pair")
+  .map((r) => ({ name: oneLine(r.querySelector(".short").value), url: withScheme(r.querySelector(".url").value) }))
+  .filter((s) => s.name || s.url);
+const socialsLine = () => readSocials().map((s) => s.name + ": " + s.url).join(" \u00b7 ");
+function inChat(text) {
+  return oneLine(text).replace(/\\{([a-z]+)\\}/gi, (whole, word) => {
+    word = word.toLowerCase();
+    return word === "socials" ? socialsLine() || "(your socials)" : EXAMPLE[word] || whole;
+  });
+}
+
+// A message box with the live info buttons and a preview.
+function messageBox(value, label) {
+  const area = make("textarea", { value, maxLength: 450 });
+  area.setAttribute("aria-label", label);
+  const chips = make("div", { className: "chips" }, make("span", { className: "dim", textContent: "Insert:" }));
+  for (const [word, title] of INFO) {
+    chips.append(make("button", { type: "button", className: "small", textContent: title, onclick: () => {
+      area.setRangeText("{" + word + "}", area.selectionStart, area.selectionEnd, "end"); area.focus(); refresh();
+    } }));
+  }
+  return make("div", { className: "version" }, area, chips, make("div", { className: "chat", hidden: true }));
+}
+function previews() {
+  for (const box of all(".version")) {
+    const text = box.querySelector("textarea").value.trim(), chat = box.querySelector(".chat"), shown = inChat(text);
+    chat.hidden = !text;
+    const live = /\\{(rank|session|lastgame)\\}/i.test(text);
+    chat.replaceChildren(make("b", { textContent: "DeadLeagueBot: " }), shown);
+    if (live) chat.append(make("div", { className: "dim", textContent: "Rank, session and last game are examples here. Chat gets the real ones." }));
+    if (shown.length > 450) chat.append(make("div", { className: "bad", textContent: "Too long for one chat message: " + shown.length + " of 450 characters." }));
+  }
+  const line = socialsLine();
+  $("socialspreview").hidden = !line;
+  $("socialspreview").replaceChildren(make("b", { textContent: "!socials: " }), line);
+}
+
+function addTimer(t) {
+  const id = "t" + nextId++;
+  const on = make("input", { type: "checkbox", className: "on", checked: t.on });
+  on.setAttribute("role", "switch"); on.setAttribute("aria-label", "On");
+  const name = make("input", { type: "text", className: "name", value: t.name, maxLength: 30, placeholder: "Name, only you see it", autocomplete: "off" });
+  name.setAttribute("aria-label", "Name");
+  const versions = make("div", { className: "versions" });
+  const more = make("button", { type: "button", className: "small", textContent: "Add another version" });
+  const count = () => { more.hidden = all(".version", versions).length >= 3; };
+  const addVersion = (text) => {
+    const first = !versions.children.length, box = messageBox(text, "Message");
+    if (!first) {
+      const b = make("button", { type: "button", className: "small right", textContent: "Remove version", onclick: () => { box.remove(); count(); refresh(); } });
+      box.querySelector(".chips").append(b);
+    }
+    versions.append(box); count();
+    return box.querySelector("textarea");
+  };
+  (t.messages.length ? t.messages : [""]).forEach(addVersion);
+  more.onclick = () => { addVersion("").focus(); refresh(); };
+  const offline = make("input", { type: "checkbox", id: id + "off", className: "offon", checked: t.offline !== null });
+  offline.setAttribute("role", "switch");
+  const offlineLine = make("div", { className: "line" }, "Every", numberBox("offline", t.offline ?? 60, 15, 1440, "Minutes between posts while offline"), "minutes while offline");
+  const showOffline = () => { offlineLine.hidden = !offline.checked; };
+  offline.onchange = showOffline; showOffline();
+  const item = make("div", { className: "item timer" });
+  item.append(
+    make("div", { className: "top" }, on, name, removeButton(item, "this timed message")),
+    versions,
+    make("div", { className: "chips" }, more, make("span", { className: "dim", textContent: "Up to 3. The bot posts them in turn." })),
+    make("div", { className: "line" }, "Every", numberBox("every", t.every, 5, 240, "Minutes between posts while live"), "minutes while you're live"),
+    make("div", { className: "row" }, make("label", { htmlFor: offline.id }, "Post while offline too", make("small", { textContent: "When off, it only posts during streams" })), offline),
+    offlineLine,
+    make("div", { className: "line" }, "Only if chat had at least", numberBox("lines", t.lines, 1, 100, "Chat messages needed"), "messages in the last 5 minutes"),
+  );
+  $("timers").append(item);
+  return item;
+}
+const readTimers = () => all("#timers .timer").map((r) => ({
+  name: oneLine(r.querySelector(".name").value),
+  on: r.querySelector(".on").checked,
+  messages: all("textarea", r).map((a) => oneLine(a.value)).filter(Boolean),
+  every: Number(r.querySelector(".every").value),
+  offline: r.querySelector(".offon").checked ? Number(r.querySelector(".offline").value) : null,
+  lines: Number(r.querySelector(".lines").value),
+}));
+
+function addCommand(c) {
+  const name = make("input", { type: "text", className: "name", value: c.name ? "!" + c.name : "", maxLength: 26, placeholder: "!command", autocomplete: "off" });
+  name.setAttribute("aria-label", "Command");
+  const who = make("select", { className: "who" }, ...WHO.map(([value, text]) => make("option", { value, textContent: text })));
+  who.value = c.who; who.setAttribute("aria-label", "Who can use it");
+  const item = make("div", { className: "item command" });
+  item.append(
+    make("div", { className: "top" }, name, removeButton(item, "this command")),
+    messageBox(c.reply, "Reply"),
+    make("div", { className: "line" }, "Who can use it", who),
+    make("div", { className: "line" }, "Wait", numberBox("cooldown", c.cooldown, 5, 3600, "Seconds between uses"), "seconds before it works again"),
+  );
+  $("commands").append(item);
+  return name;
+}
+const readCommands = () => all("#commands .command").map((r) => ({
+  name: r.querySelector(".name").value.trim().replace(/^!/, "").toLowerCase(),
+  reply: oneLine(r.querySelector("textarea").value),
+  cooldown: Number(r.querySelector(".cooldown").value),
+  who: r.querySelector(".who").value,
+}));
+
+// What is wrong with a list, in words, or "". The server and the bot check everything again.
+const twice = (names) => names.find((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== i);
+const within = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+function badText(text) {
+  if (!text) return "write a message.";
+  if ("/.!".includes(text[0])) return "a message can't start with " + text[0];
+  const words = [...text.matchAll(/\\{([a-z]+)\\}/gi)].map((m) => m[1]);
+  const odd = words.find((w) => !INFO.some(([known]) => known === w.toLowerCase()));
+  if (odd) return "{" + odd + "} isn't something the bot can fill in.";
+  if (words.some((w) => w.toLowerCase() === "socials") && !readSocials().length) return "add a link under My socials first.";
+  return inChat(text).length > 450 ? "the message is too long." : "";
+}
+const CHECKS = {
+  socials(list) {
+    for (const s of list) {
+      if (!s.name) return "Give each link a name.";
+      if (/^[/.!]|[{}]/.test(s.name)) return "Please pick another name for " + s.name + ".";
+      let ok = false;
+      try { ok = new URL(s.url).protocol === "https:" && new URL(s.url).hostname.includes(".") && !/[\\s{}]/.test(s.url); } catch {}
+      if (!ok) return s.name + " needs a full link, like https://www.tiktok.com/@you";
+    }
+    if (twice(list.map((s) => s.name))) return "Two links have the same name.";
+    if (list.filter((s) => siteName(s.url) === "Discord").length > 1) return "Use one Discord link.";
+    if (!list.length && all("textarea").some((a) => /\\{socials\\}/i.test(a.value))) return "A message or command still uses My socials. Take it out there first.";
+    return socialsLine().length > 400 ? "Together these are too long for one chat message. Shorten or remove a link." : "";
+  },
+  timers(list) {
+    for (const t of list) {
+      if (!t.name) return "Give each timed message a name.";
+      const bad = t.messages.length ? t.messages.map(badText).find(Boolean) : badText("");
+      if (bad) return t.name + ": " + bad;
+      if (!within(t.every, 5, 240)) return t.name + ": use 5 to 240 minutes while live.";
+      if (t.offline !== null && !within(t.offline, 15, 1440)) return t.name + ": use 15 to 1440 minutes while offline.";
+      if (!within(t.lines, 1, 100)) return t.name + ": use 1 to 100 chat messages.";
+    }
+    return twice(list.map((t) => t.name)) ? "Two timed messages have the same name." : "";
+  },
+  commands(list) {
+    for (const c of list) {
+      if (!/^[a-z0-9_]{1,25}$/.test(c.name)) return "A command is one word: letters, numbers and _ only.";
+      if (c.name === "dlb") return "!dlb is the bot's own settings command. Please pick another name.";
+      const bad = badText(c.reply);
+      if (bad) return "!" + c.name + ": " + bad;
+      if (!within(c.cooldown, 5, 3600)) return "!" + c.name + ": use 5 to 3600 seconds.";
+    }
+    const same = twice(list.map((c) => c.name));
+    return same ? "!" + same + " is there twice." : "";
+  },
+};
+
 // The form as {field: value}, in the shape the server takes.
 function readForm() {
   const out = {};
@@ -111,6 +328,10 @@ function readForm() {
   for (const [name] of LINKS) out["link." + name] = $("link." + name).value.trim() || null;
   out.accounts = [...document.querySelectorAll(".account input")].map((i) => i.value.trim()).filter(Boolean);
   out.steam = $("steam").value.trim() || null;
+  if (newer) {
+    delete out["link.discord"]; // it is part of My socials
+    Object.assign(out, { socials: readSocials(), discordall: $("discordall").checked, timers: readTimers(), commands: readCommands() });
+  }
   return out;
 }
 function changes() {
@@ -121,6 +342,10 @@ function changes() {
 function refresh() {
   $("save").disabled = !Object.keys(changes()).length;
   $("addaccount").disabled = document.querySelectorAll(".account").length >= 5;
+  $("addsocial").disabled = all("#socials .pair").length >= 8;
+  $("addtimer").disabled = all("#timers .timer").length >= 5;
+  $("addcommand").disabled = all("#commands .command").length >= 20;
+  previews();
 }
 function say(text, kind) { $("status").textContent = text; $("status").className = kind || ""; }
 function notes(map, kind) {
@@ -140,6 +365,16 @@ function fill() {
   $("accounts").replaceChildren();
   for (const a of value("accounts", s.accounts)) addAccount(a);
   $("steam").value = value("steam", s.steam) || "";
+  newer = Array.isArray(s.socials);
+  show("newer", newer);
+  $("link.discord").closest(".field").hidden = newer;
+  if (newer) {
+    for (const id of ["socials", "timers", "commands"]) $(id).replaceChildren();
+    value("socials", s.socials).forEach(addSocial);
+    $("discordall").checked = value("discordall", s.discordall);
+    value("timers", s.timers).forEach(addTimer);
+    value("commands", s.commands).forEach(addCommand);
+  }
   base = readForm();
 }
 function status() {
@@ -189,6 +424,12 @@ $("save").onclick = async () => {
   if (todo.accounts && !todo.accounts.length) {
     notes({ accounts: "Keep at least one account." }, "bad"); say("Not saved.", "bad"); refresh(); return;
   }
+  const wrong = {};
+  for (const [field, check] of Object.entries(CHECKS)) {
+    const text = todo[field] ? check(todo[field]) : "";
+    if (text) wrong[field] = text;
+  }
+  if (Object.keys(wrong).length) { notes(wrong, "bad"); say("Not saved. See above.", "bad"); refresh(); return; }
   say("Saving");
   try {
     const res = await call("/api/save", { changes: todo });
@@ -203,6 +444,14 @@ $("save").onclick = async () => {
 $("louis").onclick = () => { for (const name of LOUIS) $("switch." + name).checked = false; refresh(); };
 $("logout").onclick = async () => { await call("/api/logout", {}).catch(() => {}); location.href = "/"; };
 $("addaccount").onclick = () => { addAccount("").focus(); refresh(); };
+$("addsocial").onclick = () => { addSocial({ name: "", url: "" }).focus(); refresh(); };
+$("addtimer").onclick = () => {
+  const first = !all("#timers .timer").length && readSocials().length;
+  addTimer({ name: first ? "Socials" : "", on: true, messages: [first ? "Enjoying the stream? Follow me everywhere: {socials}" : ""],
+    every: 10, offline: null, lines: 10 }).querySelector(first ? "textarea" : ".name").focus();
+  refresh();
+};
+$("addcommand").onclick = () => { addCommand({ name: "", reply: "", cooldown: 10, who: "everyone" }).focus(); refresh(); };
 $("settings").addEventListener("input", refresh);
 $("settings").addEventListener("submit", (e) => { e.preventDefault(); if (!$("save").disabled) $("save").click(); });
 load();

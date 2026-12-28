@@ -228,3 +228,61 @@ test("the page is served locked down; unknown addresses are 404", async () => {
   assert.equal(res.headers.get("X-Frame-Options"), "DENY");
   assert.equal((await call(env, "GET", "/bot/sync")).status, 404);
 });
+// ---- Socials, timed messages and commands (v1.3) ----
+const SOCIAL = { name: "TikTok", url: "https://www.tiktok.com/@a" };
+const TIMER = { name: "Socials", on: true, messages: ["Follow me: {socials}"], every: 10, offline: 60, lines: 10 };
+const COMMAND = { name: "hug", reply: "A hug for chat", cooldown: 10, who: "everyone" };
+const NEW_BOT = { ...SETTINGS, socials: [SOCIAL], discordall: true, timers: [TIMER], commands: [COMMAND] };
+
+test("socials, timed message and command rules", () => {
+  const discord = (path) => ({ name: path, url: "https://discord.gg/" + path });
+  const sized = (n) => ["a", "b", "c", "d"].map((name) => ({ name, url: "https://x.com/" + "a".repeat(n - 14) }));
+  const good = [["socials", []], ["socials", [SOCIAL, discord("a")]], ["socials", sized(94)], ["discordall", false], ["timers", []], ["commands", []],
+    ["timers", [{ ...TIMER, messages: ["{RANK} { x } {1}", "b\nc", "c"], every: 5, offline: null, lines: 1 }]],
+    ["timers", [{ ...TIMER, messages: ["a".repeat(450)], every: 240, offline: 1440, lines: 100 }]],
+    ["commands", [{ ...COMMAND, name: "discord", cooldown: 5, who: "subs" }, { ...COMMAND, cooldown: 3600, who: "mods" }]]];
+  for (const [f, v] of good) assert.equal(checkEdit(f, v), null, f + " " + JSON.stringify(v).slice(0, 80));
+  const socials = [null, {}, [null], [{ name: "a" }], [{ ...SOCIAL, name: "" }], [{ ...SOCIAL, name: "a".repeat(21) }], [{ ...SOCIAL, name: "/a" }],
+    [{ ...SOCIAL, name: "{rank}" }], [SOCIAL, { ...SOCIAL, name: "tiktok" }], [discord("a"), discord("b")], sized(95),
+    Array.from({ length: 9 }, (_, i) => ({ name: "n" + i, url: "https://x.com/a" })),
+    ...["http://x.com/a", "https://localhost", "https://a:b@x.com", "https://x.com/a b", "https://x.com/{rank}", "javascript:alert(1)", "https://x.com/" + "a".repeat(200), 5]
+      .map((url) => [{ name: "a", url }])];
+  for (const v of socials) assert.equal(checkEdit("socials", v), "bad_socials", JSON.stringify(v).slice(0, 80));
+  const timers = [{ name: "" }, { name: "a".repeat(31) }, { on: 1 }, { messages: [] }, { messages: ["a", "b", "c", "d"] }, { messages: ["/ban a"] },
+    { messages: [".me a"] }, { messages: ["!rank"] }, { messages: [" /ban a"] }, { messages: ["{foo}"] }, { messages: [" "] }, { messages: ["a".repeat(451)] },
+    { every: 4 }, { every: 241 }, { every: 10.5 }, { every: "10" }, { offline: 14 }, { offline: 1441 }, { offline: undefined }, { lines: 0 }, { lines: 101 }];
+  for (const change of timers) assert.equal(checkEdit("timers", [{ ...TIMER, ...change }]), "bad_timers", JSON.stringify(change).slice(0, 80));
+  assert.equal(checkEdit("timers", [TIMER, { ...TIMER, name: "SOCIALS" }]), "bad_timers");
+  assert.equal(checkEdit("timers", Array.from({ length: 6 }, (_, i) => ({ ...TIMER, name: "n" + i }))), "bad_timers");
+  const commands = [{ name: "dlb" }, { name: "!hug" }, { name: "Hug" }, { name: "a b" }, { name: "" }, { name: "a".repeat(26) }, { name: "a\n" }, { reply: "/ban a" },
+    { reply: "" }, { cooldown: 4 }, { cooldown: 3601 }, { who: "vips" }, { who: undefined }];
+  for (const change of commands) assert.equal(checkEdit("commands", [{ ...COMMAND, ...change }]), "bad_commands", JSON.stringify(change));
+  assert.equal(checkEdit("commands", [COMMAND, COMMAND]), "bad_commands");
+  assert.equal(checkEdit("commands", Array.from({ length: 21 }, (_, i) => ({ ...COMMAND, name: "n" + i }))), "bad_commands");
+  assert.equal(checkEdit("discordall", "yes"), "bad_switch");
+});
+test("what a new bot reports is kept, cleaned; an older bot leaves the new parts out", async () => {
+  const env = fakeEnv();
+  const stored = () => JSON.parse(env.db.prepare("SELECT settings FROM channels").get().settings);
+  await sync(env, { v: 1, channels: { alice: { ...NEW_BOT, timers: [{ ...TIMER, secret: "x" }, null, "x"], commands: [{ ...COMMAND, who: "x" }] } } });
+  assert.deepEqual(stored().socials, [SOCIAL]);
+  assert.equal(stored().discordall, true);
+  assert.deepEqual(stored().timers, [TIMER]);
+  assert.deepEqual(stored().commands, [{ ...COMMAND, who: "mods" }]);
+  await sync(env, { v: 1, channels: { alice: SETTINGS } });
+  assert.deepEqual(Object.keys(stored()), ["accounts", "links", "steam", "switches"]);
+});
+test("a full report from every channel fits, a full save too", async () => {
+  const env = fakeEnv();
+  const long = "\u{1F409}".repeat(200);
+  const full = { ...NEW_BOT, timers: Array.from({ length: 5 }, (_, i) => ({ ...TIMER, name: "n" + i, messages: [long, long, long] })),
+    commands: Array.from({ length: 20 }, (_, i) => ({ ...COMMAND, name: "n" + i, reply: long })) };
+  const channels = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ["chan" + i, full]));
+  channels.alice = full;
+  assert.equal((await sync(env, { v: 1, channels })).status, 200);
+  const { cookie } = await logIn(env, "alice");
+  assert.equal((await save(env, cookie, { socials: [], discordall: false, timers: full.timers, commands: full.commands })).status, 200);
+  const me = await (await call(env, "GET", "/api/me", { cookie })).json();
+  assert.deepEqual(me.pending.timers, full.timers);
+  assert.equal(me.settings.commands[0].reply, long);
+});

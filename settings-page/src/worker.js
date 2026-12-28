@@ -11,6 +11,7 @@ const SAVE_GAP_SECONDS = 3; // between two saves for one channel
 const RESTART_GAP_SECONDS = 60; // between two saves that make the bot restart
 const SEEN_WRITE_SECONDS = 120; // how often "last seen" is stored when nothing else changed
 const MAX_BODY = 64 * 1024;
+const MAX_REPORT = 2 * 1024 * 1024; // the bot sends every channel's settings in one go
 
 const now = () => Math.floor(Date.now() / 1000);
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -50,10 +51,10 @@ function readCookie(request, name) {
 }
 
 // Parsed JSON object, or null for anything too big or not an object.
-async function readJson(request) {
-  if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY) return null;
+async function readJson(request, max = MAX_BODY) {
+  if (Number(request.headers.get("Content-Length") || 0) > max) return null;
   const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  if (text.length > max) return null;
   try {
     const data = JSON.parse(text);
     return data && typeof data === "object" && !Array.isArray(data) ? data : null;
@@ -186,7 +187,7 @@ async function sync(request, env) {
   if (!env.SYNC_KEY || env.SYNC_KEY.length < 32 || !(await sameSecret(given, env.SYNC_KEY))) {
     return json({ error: "unauthorized" }, 401);
   }
-  const body = await readJson(request);
+  const body = await readJson(request, MAX_REPORT);
   const channels = body?.channels;
   const names = channels && typeof channels === "object" && !Array.isArray(channels) ? Object.keys(channels) : [];
   // An empty list would delete everybody, so it is refused.
