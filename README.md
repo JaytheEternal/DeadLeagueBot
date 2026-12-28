@@ -6,7 +6,7 @@ and LP gained or lost in ranked. For Deadlock: win or loss, hero, KDA, souls, ga
 Ranked or Street Brawl match. It keeps a win/loss record for the stream and an all-time record, and it has some
 personality: hype after a good game, light roasting after a rough one.
 
-Status: **v1.1**, running in a handful of channels.
+Status: **v1.2**, running in a handful of channels.
 
 ## Features
 
@@ -60,6 +60,18 @@ For `!dlb steam`, use your SteamID64 (17 digits, starting with 7656119) or a pro
 `https://steamcommunity.com/profiles/<SteamID64>`. Custom profile links (`/id/yourname`) don't work; any SteamID
 lookup site will show your SteamID64. After a Steam change the bot restarts itself, which takes a few seconds.
 
+### Settings page
+
+Prefer clicking to typing? Streamers can change the same settings at
+[deadleaguebot.pages.dev](https://deadleaguebot.pages.dev).
+
+1. Log in with Twitch. The page only learns who you are; it can't post, follow or change anything on your account.
+2. You see your own channel's settings, and nobody else's. Change what you like and press Save.
+3. The bot picks up changes within about a minute. Changing Riot accounts or Steam also restarts the bot, which takes
+   under a minute.
+
+`!dlb` keeps working. If you change the same setting in both places, the last change to reach the bot counts.
+
 ## Safety and privacy
 
 - The bot reads only public game data: League matches and ranks from Riot's official API, and Deadlock matches and
@@ -69,7 +81,9 @@ lookup site will show your SteamID64. After a Steam change the bot restarts itse
   errors); they don't contain chat messages.
 - On the machine that runs it, the bot stores each channel's settings (Riot IDs, Steam account, links), the stream
   and all-time win/loss records, and recent LP gains for `!rank`.
-- Only the broadcaster can change a channel's settings.
+- The settings page keeps a copy of each channel's settings (Riot IDs, links, Steam account, switches) so it can
+  show them, and a sign-in cookie. It never sees your Twitch password and doesn't keep your Twitch login token.
+- Only the broadcaster can change a channel's settings, in chat or on the settings page.
 - Keys and tokens stay in `.env` and `twitch_token.json` on the machine that runs the bot. They're never posted in
   chat or written to the logs.
 
