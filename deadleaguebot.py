@@ -40,6 +40,7 @@ import botlog
 import web_settings
 import custom_chat
 import timed_messages
+import ad_breaks
 
 # ---------------------------------------------------------------------------
 # Settings you may want to change
@@ -545,6 +546,22 @@ class Bot:
             return None
         self.timer_state.skipped(timer, now)
         return None
+
+    def post_ad(self, kind, seconds):
+        """Post the ad break message of kind, if it is on; another kind or off says nothing."""
+        if kind not in ("start", "end"):
+            return
+        settings = getattr(self, "channel_settings", None) or {}
+        item = ad_breaks.ads_of(settings)[kind]
+        if item["on"] is False:
+            return
+        line = ad_breaks.with_length(item["text"], seconds)
+        text = custom_chat.fill(line, self._chat_info(custom_chat.needs(line)))
+        if text is None:
+            print("Ad break message skipped: info missing" + self._tag())
+            return
+        self.say(text)
+        print("Ad break message posted: " + kind + self._tag())
 
     # -- chat commands ------------------------------------------------------
     def handle_chat(self, user, text, now=None, msg_id=None, badges=None):
@@ -1977,8 +1994,10 @@ def main():
         watcher_thread.start()
     validate_thread = threading.Thread(target=tm.validate_loop, args=(stop_event,), daemon=True)
     validate_thread.start()
-    web_settings.start(bots, env.get("SETTINGS_URL") or os.getenv("SETTINGS_URL"),
-                       env.get("SETTINGS_SYNC_KEY") or os.getenv("SETTINGS_SYNC_KEY"), stop_event)
+    settings_url = env.get("SETTINGS_URL") or os.getenv("SETTINGS_URL")
+    settings_key = env.get("SETTINGS_SYNC_KEY") or os.getenv("SETTINGS_SYNC_KEY")
+    web_settings.start(bots, settings_url, settings_key, stop_event)
+    ad_breaks.start(bots, settings_url, settings_key, stop_event)
     timed_messages.start(bots, tm, stop_event)
 
     try:

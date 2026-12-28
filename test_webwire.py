@@ -147,6 +147,7 @@ def test_r2_report():
         discordall=False,
         timers=[],
         commands=[],
+        ads=dict(start=dict(on=True, text="Ads are running for {length}, back soon!"), end=dict(on=True, text="Ads are over, welcome back!")),
     )
     expect_eq(got, want)
     expect_eq(sorted(list(got.keys())), sorted(list(want.keys())))

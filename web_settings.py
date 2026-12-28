@@ -41,6 +41,8 @@ def plan_edit(entry, riot_ids, riot_id, field, value, url_ok):
             return _plan_switch(entry, name, value)
     if field == "socials":
         return _plan_socials(entry, value)
+    if field == "ads":
+        return _plan_ads(entry, value)
     if field == "discordall":
         return _plan_discordall(entry, value)
     if field in ("timers", "commands"):
@@ -134,6 +136,16 @@ def _plan_list(entry, field, value):
     return (True, None, new_entry, False)
 
 
+def _plan_ads(entry, value):
+    import ad_breaks
+    items = ad_breaks.check_ads(value)
+    if items is None:
+        return (False, "bad_ads", None, False)
+    new_entry = copy.deepcopy(entry)
+    new_entry["ads"] = items
+    return (True, None, new_entry, False)
+
+
 def _plan_accounts(entry, riot_ids, riot_id, value):
     if not isinstance(value, list) or len(value) < 1 or len(value) > 5:
         return (False, "bad_accounts", None, False)
@@ -183,6 +195,7 @@ def _plan_steam(entry, value):
 
 def report(entry, riot_ids, riot_id):
     """Four-key report of the entry; never raises, nothing else appears."""
+    import ad_breaks
     result = {}
     if riot_ids:
         result["accounts"] = list(riot_ids)
@@ -217,6 +230,7 @@ def report(entry, riot_ids, riot_id):
     result["timers"] = timers or []
     commands = custom_chat.check_commands(entry.get("commands"))
     result["commands"] = commands or []
+    result["ads"] = ad_breaks.ads_of(entry)
     return result
 
 

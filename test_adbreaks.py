@@ -167,6 +167,7 @@ def test_a4_default():
     first["start"]["on"] = False
     first["end"]["text"] = "Changed too"
     check(m.ads_of(dict()), default)
+    check(m.check_ads(m.ads_of(None)), default)
 
 
 def test_a5_fill():
@@ -217,7 +218,7 @@ def test_b2_start():
     check(tracker.due(1030.0), [])
     tracker = m.AdTracker()
     tracker.note([make_break("b1", "alice", 25, 20)], 1000.0)
-    check(tracker.due(1000.0), [])
+    check(tracker.due(1000.0), [("alice", "end", 20)])
 
 
 def test_b2_end():
@@ -240,6 +241,25 @@ def test_b2_end():
     check(tracker.due(150.0), [("alice", "end", 90)])
 
 
+def test_b2_whole():
+    m = mod()
+    tracker = m.AdTracker()
+    tracker.note([make_break("b1", "alice", 2.5, 90)], 1000.25)
+    check(repr(tracker.due(1000.25)), "[('alice', 'start', 90)]")
+    check(repr(tracker.due(1087.75)), "[('alice', 'end', 90)]")
+
+
+def test_b2_over():
+    m = mod()
+    tracker = m.AdTracker()
+    tracker.note([make_break("b1", "alice", 100, 90)], 1000.0)
+    check(tracker.due(1000.0), [("alice", "end", 90)])
+    check(tracker.due(1001.0), [])
+    tracker = m.AdTracker()
+    tracker.note([make_break("b1", "alice", 121, 90)], 1000.0)
+    check(tracker.due(1000.0), [])
+
+
 def test_b3_wait():
     m = mod()
     tracker = m.AdTracker()
@@ -251,6 +271,14 @@ def test_b3_wait():
     check(tracker.next_wait(1095.0, 5), 0.5)
     check(tracker.due(1090.0), [("alice", "end", 90)])
     check(tracker.next_wait(1090.0, 5), 5)
+
+
+def test_b3_late():
+    m = mod()
+    tracker = m.AdTracker()
+    tracker.note([make_break("b1", "alice", 0, 90)], 1000.0)
+    check(tracker.due(1121.0), [])
+    check(tracker.next_wait(1121.0, 5), 5)
 
 
 def test_c_fetch():
@@ -273,6 +301,8 @@ def test_c_bad():
     m = mod()
     expect_value_error(m, FakeOpener([FakeAnswer(404, json.dumps(dict(v=1, connected=1, breaks=[])).encode())]))
     expect_value_error(m, FakeOpener([FakeAnswer(200, ("x" * 65537).encode())]))
+    padded = json.dumps(dict(v=1, connected=1, breaks=[])).encode() + b" " * 65537
+    expect_value_error(m, FakeOpener([FakeAnswer(200, padded)]))
     expect_value_error(m, FakeOpener([FakeAnswer(200, b"not json")]))
     expect_value_error(m, FakeOpener([FakeAnswer(200, json.dumps([1, 2]).encode())]))
     expect_value_error(m, FakeOpener([FakeAnswer(200, json.dumps(dict(v=2, connected=1, breaks=[])).encode())]))
@@ -318,9 +348,12 @@ def test_d_post():
     ft = FakeTime(1110.0)
     bot = FakeBot(fake_time=ft)
     opener = FakeOpener([good_answer(1, [make_break("b1", "alice", 0, 90), make_break("b2", "mallory", 0, 90)])], fake_time=ft)
-    m.run(dict(alice=bot), URL, KEY, threading.Event(), opener=opener, clock=ft.clock, wait=ft.wait)
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        m.run(dict(alice=bot), URL, KEY, threading.Event(), opener=opener, clock=ft.clock, wait=ft.wait)
     check(bot.calls, [("start", 90), ("end", 90)])
     check(bot.times, [1015.0, 1105.0])
+    check(stream.getvalue(), "")
 
 
 def test_d_rhythm():
@@ -337,7 +370,7 @@ def test_d_rhythm():
 
 def test_d_failure():
     m = mod()
-    ft = FakeTime(3121.0)
+    ft = FakeTime(3126.0)
     bot = FakeBot(fake_time=ft)
     answers = [good_answer(1, [make_break("b1", "alice", 0, 90)])]
     for i in range(6):
@@ -347,7 +380,7 @@ def test_d_failure():
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         m.run(dict(alice=bot), URL, KEY, threading.Event(), opener=opener, clock=ft.clock, wait=ft.wait)
-    check(opener.times, [1015.0, 1020.0, 1080.0, 1200.0, 1440.0, 1920.0, 2520.0, 3120.0])
+    check(opener.times, [1015.0, 1020.0, 1080.0, 1200.0, 1440.0, 1920.0, 2520.0, 3120.0, 3125.0])
     check(bot.calls, [("start", 90), ("end", 90)])
     check(bot.times, [1015.0, 1105.0])
     check(stream.getvalue().splitlines(), ["Ad break check failed: RuntimeError", "Ad break check works again"])
@@ -387,7 +420,7 @@ def test_d_start():
     check(thread.is_alive(), False)
 
 
-TESTS = [test_a1_length, test_a2_text, test_a3_check, test_a4_default, test_a5_fill, test_b1_known, test_b1_replace, test_b2_start, test_b2_end, test_b3_wait, test_c_fetch, test_c_bad, test_d_post, test_d_rhythm, test_d_failure, test_d_botfail, test_d_start]
+TESTS = [test_a1_length, test_a2_text, test_a3_check, test_a4_default, test_a5_fill, test_b1_known, test_b1_replace, test_b2_start, test_b2_end, test_b2_whole, test_b2_over, test_b3_wait, test_b3_late, test_c_fetch, test_c_bad, test_d_post, test_d_rhythm, test_d_failure, test_d_botfail, test_d_start]
 
 
 if __name__ == "__main__":

@@ -103,6 +103,7 @@ def test_a1_ads():
     original = dict(riot_id="Old#NA1", streamer="Chan", links=dict())
     result = do_plan(entry, "ads", good)
     expect_eq(result[0], True)
+    expect_eq(result[1], None)
     expect_eq(result[3], False)
     expect_true(result[2] is not entry, result[2], "a new entry")
     expect_eq(result[2]["ads"], good)
@@ -122,6 +123,9 @@ def test_a1_ads():
     expect_eq(result3[0], False)
     expect_eq(result3[1], "bad_ads")
     expect_eq(entry3, dict(riot_id="Old#NA1", streamer="Chan", links=dict()))
+    spaced = dict(start=dict(on=True, text="Ads  for   you"), end=dict(on=True, text="Back again"))
+    cleaned = do_plan(entry3, "ads", spaced)
+    expect_eq(cleaned[2]["ads"], good)
 
 
 def test_a2_report():
@@ -145,7 +149,7 @@ def test_b1_start():
         bot.post_ad("start", 90)
     printed = buf.getvalue()
     expect_eq(drain_items(bot), [("Ads are running for 90 seconds, back soon!", None)])
-    expect_true("Ad break message posted: start" in printed, printed, "Ad break message posted: start")
+    expect_true("Ad break message posted: start [#chan]" in printed, printed, "Ad break message posted: start [#chan]")
 
 
 def test_b1_end():
@@ -243,6 +247,7 @@ def test_b2_wired():
     ad_index = source.index("ad_breaks.start(")
     web_index = source.index("web_settings.start(")
     expect_true(ad_index > web_index, ad_index, web_index)
+    expect_true("ad_breaks.start(bots, settings_url, settings_key, stop_event)" in source, "other arguments", "the same url and key")
 
 
 def test_import():
