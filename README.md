@@ -22,6 +22,8 @@ Status: **v1.3**, running in a handful of channels.
 - Timed messages: the bot posts a streamer's own text every so often, only while live (unless they turn on offline
   posting) and only when chat is active.
 - Custom commands: streamers add their own `!commands` on the settings page.
+- Ad break messages: tells chat when ads start and when they're over. The streamer connects this on the settings
+  page.
 - One list of social links per channel, used by `!socials`, timed messages and custom commands.
 - One bot process can serve several channels, each with its own settings.
 - A channel can list several Riot accounts; the bot follows whichever one the streamer is playing on.
@@ -100,6 +102,9 @@ Put `{socials}`, `{rank}`, `{session}` or `{lastgame}` in a message or reply, an
 - The settings page keeps a copy of each channel's settings (Riot IDs, links, Steam account, switches, timed
   messages, custom commands) so it can
   show them, and a sign-in cookie. It never sees your Twitch password and doesn't keep your Twitch login token.
+- If a streamer connects their ads, Twitch tells the settings page when an ad break starts and how long it is. The
+  page stores the times of recent breaks and the streamer's Twitch ID, and deletes both when they disconnect. It
+  still doesn't keep a login token.
 - Only the broadcaster can change a channel's settings, in chat or on the settings page.
 - Keys and tokens stay in `.env` and `twitch_token.json` on the machine that runs the bot. They're never posted in
   chat or written to the logs.
