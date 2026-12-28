@@ -118,7 +118,7 @@ const ADS_NOTES = {
 const SITES = [["tiktok.com", "TikTok"], ["discord.gg", "Discord"], ["discord.com", "Discord"], ["x.com", "X"], ["twitter.com", "Twitter"],
   ["youtube.com", "YouTube"], ["youtu.be", "YouTube"], ["instagram.com", "Instagram"], ["bsky.app", "Bluesky"], ["ko-fi.com", "Ko-fi"], ["patreon.com", "Patreon"]];
 const WHO = [["everyone", "Everyone"], ["subs", "Subscribers, VIPs and mods"], ["mods", "Mods only"]];
-let data = null, base = {}, timer = null, newer = false, nextId = 0;
+let data = null, base = {}, baseRows = 0, timer = null, newer = false, nextId = 0;
 
 function make(tag, props, ...kids) { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; }
 function show(id, on) { $(id).hidden = !on; }
@@ -375,6 +375,9 @@ function changes() {
   for (const key of Object.keys(form)) if (JSON.stringify(form[key]) !== JSON.stringify(base[key])) out[key] = form[key];
   return out;
 }
+// An empty new row is nothing to save yet, but a reload must not take it away either.
+const countRows = () => all(".account, .pair, .timer, .command, .version").length;
+const editing = () => Object.keys(changes()).length > 0 || countRows() !== baseRows;
 function refresh() {
   $("save").disabled = !Object.keys(changes()).length;
   $("addaccount").disabled = document.querySelectorAll(".account").length >= 5;
@@ -413,7 +416,7 @@ function fill() {
   }
   $("adsmessages").replaceChildren();
   if (s.ads) for (const part of ADS) addAd(part, value("ads", s.ads)[part[0]]);
-  base = readForm();
+  base = readForm(); baseRows = countRows();
 }
 let adsTimer = null;
 function showAds() {
@@ -444,13 +447,13 @@ function status() {
   timer = waiting ? setTimeout(load, 10000) : null;
 }
 function render(fresh) {
-  const editing = data && Object.keys(changes()).length > 0;
+  const keep = data && editing();
   data = fresh;
   show("signedout", false); show("logout", true);
   show("notinbot", !data.inBot); show("settings", data.inBot); show("bar", data.inBot);
   if (!data.inBot) { $("who").textContent = data.login; return; }
   $("channel").textContent = data.login;
-  if (!editing) fill();
+  if (!keep) fill();
   status(); showAds(); refresh();
 }
 async function call(path, body) {
@@ -486,7 +489,7 @@ $("save").onclick = async () => {
   say("Saving");
   try {
     const res = await call("/api/save", { changes: todo });
-    if (res.status === 200) { base = readForm(); render(res.body); return; }
+    if (res.status === 200) { base = readForm(); baseRows = countRows(); render(res.body); return; }
     if (res.body.error === "invalid") { notes(mapValues(res.body.errors, reason), "bad"); say("Not saved. See above.", "bad"); }
     else if (res.status === 429) say("Not saved. Please wait a minute between changes.", "bad");
     else if (res.status === 401) say("Not saved. Please reload the page and log in again.", "bad");
