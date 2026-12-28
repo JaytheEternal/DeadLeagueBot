@@ -1,10 +1,11 @@
-// A stand-in for Cloudflare's D1 on Node's own SQLite, using the real migration file. No network, no packages.
+// A stand-in for Cloudflare's D1 on Node's own SQLite, using the real migration files. No network, no packages.
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 export function fakeEnv() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+  const folder = new URL("../migrations/", import.meta.url);
+  for (const file of readdirSync(folder).sort()) db.exec(readFileSync(new URL(file, folder), "utf8"));
   const statement = (sql, args = []) => ({
     bind: (...values) => statement(sql, values),
     all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }),

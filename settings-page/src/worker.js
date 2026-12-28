@@ -2,6 +2,7 @@
 // The bot always calls us; nothing here ever connects to the computer the bot runs on.
 import { checkEdit, cleanSettings, isLogin, RESTART_FIELDS } from "./rules.js";
 import { page } from "./page.js";
+import { ADS_SCOPE, adsStatus, breaksForBot, connectAds, disconnectAds, twitchEvent } from "./ads.js";
 
 const SESSION_COOKIE = "__Host-dlb_session";
 const STATE_COOKIE = "__Host-dlb_state";
@@ -73,21 +74,24 @@ async function currentLogin(request, env) {
 
 // ---- Twitch login ----------------------------------------------------------------------------------------------
 
-function startLogin(url, env) {
-  const state = randomToken();
+// kind "ads" also asks for permission to see the ad breaks; the state remembers which of the two it was.
+function startLogin(url, env, kind = "") {
+  const state = randomToken() + (kind && "." + kind);
   const to = new URL("https://id.twitch.tv/oauth2/authorize");
   to.search = new URLSearchParams({
     client_id: env.TWITCH_CLIENT_ID,
     redirect_uri: url.origin + "/auth/callback",
     response_type: "code",
-    scope: "", // we only need to know who they are
+    scope: kind === "ads" ? ADS_SCOPE : "", // for a plain login we only need to know who they are
     state,
   }).toString();
   return redirect(to.toString(), [setCookie(STATE_COOKIE, state, STATE_SECONDS)]);
 }
 
-// The login name Twitch gives for this code, or null. The Twitch token is used once and cancelled, never stored.
-async function loginFromCode(code, url, env) {
+// Who Twitch says this code belongs to: { id, login, scopes }, or null. The Twitch token is used once and never stored.
+// It is cancelled too, except for a channel with connected ads: cancelling could take back the permission for those.
+// Left alone, it stops working by itself after a few hours.
+async function whoFromCode(code, url, env, keepToken) {
   const form = (data) => ({ method: "POST", body: new URLSearchParams(data) });
   const answer = await fetch("https://id.twitch.tv/oauth2/token", form({
     client_id: env.TWITCH_CLIENT_ID,
@@ -97,17 +101,21 @@ async function loginFromCode(code, url, env) {
     redirect_uri: url.origin + "/auth/callback",
   }));
   if (!answer.ok) return null;
-  const { access_token: token } = await answer.json();
+  const { access_token: token, scope } = await answer.json();
   if (typeof token !== "string" || !token) return null;
+  let keep = false;
   try {
     const who = await fetch("https://api.twitch.tv/helix/users", {
       headers: { Authorization: "Bearer " + token, "Client-Id": env.TWITCH_CLIENT_ID },
     });
     if (!who.ok) return null;
-    const login = (await who.json())?.data?.[0]?.login;
-    return isLogin(login) ? login : null;
+    const { id, login } = (await who.json())?.data?.[0] || {};
+    if (!isLogin(login)) return null;
+    const found = { id: String(id), login, scopes: Array.isArray(scope) ? scope : [] };
+    keep = await keepToken(found);
+    return found;
   } finally {
-    await fetch("https://id.twitch.tv/oauth2/revoke", form({ client_id: env.TWITCH_CLIENT_ID, token })).catch(() => {});
+    if (!keep) await fetch("https://id.twitch.tv/oauth2/revoke", form({ client_id: env.TWITCH_CLIENT_ID, token })).catch(() => {});
   }
 }
 
@@ -116,10 +124,12 @@ async function finishLogin(request, url, env) {
   const state = url.searchParams.get("state") || "";
   const expected = readCookie(request, STATE_COOKIE);
   const code = url.searchParams.get("code");
-  if (!/^[0-9a-f]{64}$/.test(expected) || !(await sameSecret(state, expected)) || !code) {
-    return redirect("/?login=failed", [clearState]);
+  const forAds = expected.endsWith(".ads");
+  if (!/^[0-9a-f]{64}(\.ads)?$/.test(expected) || !(await sameSecret(state, expected)) || !code) {
+    return redirect(forAds ? "/?ads=failed" : "/?login=failed", [clearState]);
   }
-  const login = await loginFromCode(code, url, env).catch(() => null);
+  if (forAds) return redirect("/?ads=" + (await finishAds(request, code, url, env)), [clearState]);
+  const login = (await whoFromCode(code, url, env, async (who) => (await adsStatus(who.login, env)) !== "off").catch(() => null))?.login;
   if (!login) return redirect("/?login=failed", [clearState]);
   const token = randomToken();
   await env.DB.batch([
@@ -130,7 +140,19 @@ async function finishLogin(request, url, env) {
   return redirect("/", [clearState, setCookie(SESSION_COOKIE, token, SESSION_SECONDS)]);
 }
 
+// The streamer said yes (or no) to sharing ad breaks. Gives the word the page shows a message for.
+async function finishAds(request, code, url, env) {
+  const login = await currentLogin(request, env);
+  if (!login || !(await inBot(login, env))) return "failed";
+  const allowed = (who) => who.login === login && who.scopes.includes(ADS_SCOPE);
+  const who = await whoFromCode(code, url, env, async (found) => allowed(found)).catch(() => null);
+  if (who && who.login !== login) return "other";
+  return who && allowed(who) && (await connectAds(login, who.id, env)) ? "connected" : "failed";
+}
+
 // ---- What the page calls ---------------------------------------------------------------------------------------
+
+const inBot = (login, env) => env.DB.prepare("SELECT 1 AS x FROM channels WHERE login = ?").bind(login).first();
 
 async function me(login, env) {
   const channel = await env.DB.prepare("SELECT settings, seen_at FROM channels WHERE login = ?").bind(login).first();
@@ -143,6 +165,7 @@ async function me(login, env) {
     login,
     inBot: true,
     settings: JSON.parse(channel.settings),
+    ads: await adsStatus(login, env),
     seenSecondsAgo: Math.max(0, now() - channel.seen_at),
     pending: Object.fromEntries(edits.results.map((r) => [r.field, JSON.parse(r.value)])),
     refused: Object.fromEntries(refusals.results.map((r) => [r.field, r.reason])),
@@ -169,8 +192,7 @@ async function save(request, login, env) {
     "WHERE login = ?3 AND saved_at <= ?1 - ?4 AND (NOT ?2 OR restart_at <= ?1 - ?5) RETURNING login",
   ).bind(now(), restarts ? 1 : 0, login, SAVE_GAP_SECONDS, RESTART_GAP_SECONDS).first();
   if (!claimed) {
-    const exists = await env.DB.prepare("SELECT 1 AS x FROM channels WHERE login = ?").bind(login).first();
-    return exists ? json({ error: "too_soon" }, 429) : json({ error: "not_in_bot" }, 403);
+    return (await inBot(login, env)) ? json({ error: "too_soon" }, 429) : json({ error: "not_in_bot" }, 403);
   }
   await env.DB.batch(fields.flatMap((field) => [
     env.DB.prepare("INSERT OR REPLACE INTO edits (channel, field, id, value, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -182,11 +204,12 @@ async function save(request, login, env) {
 
 // ---- What the bot calls ----------------------------------------------------------------------------------------
 
-async function sync(request, env) {
+async function isBot(request, env) {
   const given = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
-  if (!env.SYNC_KEY || env.SYNC_KEY.length < 32 || !(await sameSecret(given, env.SYNC_KEY))) {
-    return json({ error: "unauthorized" }, 401);
-  }
+  return Boolean(env.SYNC_KEY) && env.SYNC_KEY.length >= 32 && sameSecret(given, env.SYNC_KEY);
+}
+
+async function sync(request, env) {
   const body = await readJson(request, MAX_REPORT);
   const channels = body?.channels;
   const names = channels && typeof channels === "object" && !Array.isArray(channels) ? Object.keys(channels) : [];
@@ -225,6 +248,7 @@ async function sync(request, env) {
     }
   }
   if (work.length) await env.DB.batch(work);
+  for (const name of known.keys()) if (!names.includes(name)) await disconnectAds(name, env);
 
   const waiting = await env.DB.prepare("SELECT channel, field, id, value FROM edits ORDER BY created_at").all();
   return json({ v: 1, edits: waiting.results.map((r) => ({ ...r, value: JSON.parse(r.value) })) });
@@ -240,8 +264,16 @@ async function handle(request, env) {
     return request.method === "GET" && url.pathname === "/" ? redirect(env.PUBLIC_URL + "/") : json({ error: "not_found" }, 404);
   }
   const route = request.method + " " + url.pathname;
-  if (route === "POST /bot/sync") return sync(request, env);
+  if (route === "POST /bot/sync" || route === "GET /bot/ads") {
+    if (!(await isBot(request, env))) return json({ error: "unauthorized" }, 401);
+    return url.pathname === "/bot/sync" ? sync(request, env) : json(await breaksForBot(env));
+  }
+  if (route === "POST /twitch/events") return twitchEvent(request, env, BASE_HEADERS);
   if (route === "GET /login") return startLogin(url, env);
+  if (route === "GET /ads/connect") {
+    const login = await currentLogin(request, env);
+    return login && (await inBot(login, env)) ? startLogin(url, env, "ads") : redirect("/");
+  }
   if (route === "GET /auth/callback") return finishLogin(request, url, env);
   if (route === "GET /") {
     const nonce = randomToken();
@@ -262,6 +294,10 @@ async function handle(request, env) {
     if (!login) return json({ error: "signed_out" }, 401);
     if (route === "GET /api/me") return me(login, env);
     if (route === "POST /api/save") return save(request, login, env);
+    if (route === "POST /api/ads/disconnect") {
+      await disconnectAds(login, env);
+      return me(login, env);
+    }
     if (route === "POST /api/logout") {
       await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
         .bind(await sha256(readCookie(request, SESSION_COOKIE))).run();

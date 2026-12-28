@@ -67,6 +67,10 @@ const BODY = `
   <section><h2>Your commands</h2><p class="dim">Viewers type the command, the bot replies. Using the name of a built-in command, like !discord, replaces it.</p>
     <div id="commands"></div><button type="button" id="addcommand">Add command</button><p class="note" data-note="commands"></p></section>
   </div>
+  <section id="adsection" hidden><h2>Ad breaks</h2><p class="dim">The bot tells your chat when ads start and when they're over.</p>
+    <div class="row"><span id="adstext"></span><span><a class="button primary" id="adsconnect" href="/ads/connect">Connect ads</a><button type="button" id="adsdisconnect">Disconnect</button></span></div>
+    <p class="note" id="adsnote" role="status"></p>
+    <div id="adsmessages"></div><p class="note" data-note="ads"></p></section>
 </form>
 </main>
 <div id="bar" hidden><div><span id="status" role="status"></span><button id="save" class="primary" disabled>Save</button></div></div>
@@ -95,10 +99,22 @@ const REASONS = {
   bad_socials: "Check your socials: each needs a name and a full link.",
   bad_timers: "Check your timed messages.",
   bad_commands: "Check your commands.",
+  bad_ads: "Check your ad break messages.",
   not_saved: "The bot couldn't save this. Please tell Jay.",
 };
 const INFO = [["socials", "My socials"], ["rank", "Rank"], ["session", "Session"], ["lastgame", "Last game"]];
 const EXAMPLE = { rank: "Gold IV 56 LP", session: "7W 1L", lastgame: "win as Ahri (7/2/9)" };
+const ADS = [["start", "When ads start", "Posts as the ad break begins"], ["end", "When ads are over", "Posts when the ad break ends"]];
+const ADS_TEXT = {
+  off: "Twitch only shares your ad breaks if you allow it. The bot can see when ads run. It can't start, stop or change them.",
+  waiting: "Waiting for Twitch to confirm",
+  on: "Connected",
+  lost: "Twitch stopped sharing your ad breaks. This can happen after a password change. Connect again to turn the messages back on.",
+};
+const ADS_NOTES = {
+  failed: "Your ads weren't connected. Please try again.",
+  other: "That was a different Twitch account. Use the one you're logged in with here.",
+};
 const SITES = [["tiktok.com", "TikTok"], ["discord.gg", "Discord"], ["discord.com", "Discord"], ["x.com", "X"], ["twitter.com", "Twitter"],
   ["youtube.com", "YouTube"], ["youtu.be", "YouTube"], ["instagram.com", "Instagram"], ["bsky.app", "Bluesky"], ["ko-fi.com", "Ko-fi"], ["patreon.com", "Patreon"]];
 const WHO = [["everyone", "Everyone"], ["subs", "Subscribers, VIPs and mods"], ["mods", "Mods only"]];
@@ -169,7 +185,9 @@ const readSocials = () => all("#socials .pair")
   .map((r) => ({ name: oneLine(r.querySelector(".short").value), url: withScheme(r.querySelector(".url").value) }))
   .filter((s) => s.name || s.url);
 const socialsLine = () => readSocials().map((s) => s.name + ": " + s.url).join(" \u00b7 ");
-function inChat(text) {
+const LENGTH = /\\{length\\}/gi; // only in ad break messages
+function inChat(text, ad) {
+  if (ad) text = text.replace(LENGTH, "90 seconds");
   return oneLine(text).replace(/\\{([a-z]+)\\}/gi, (whole, word) => {
     word = word.toLowerCase();
     return word === "socials" ? socialsLine() || "(your socials)" : EXAMPLE[word] || whole;
@@ -177,20 +195,20 @@ function inChat(text) {
 }
 
 // A message box with the live info buttons and a preview.
-function messageBox(value, label) {
+function messageBox(value, label, ad) {
   const area = make("textarea", { value, maxLength: 450 });
   area.setAttribute("aria-label", label);
   const chips = make("div", { className: "chips" }, make("span", { className: "dim", textContent: "Insert:" }));
-  for (const [word, title] of INFO) {
+  for (const [word, title] of ad ? [["length", "Ad length"], ...INFO] : INFO) {
     chips.append(make("button", { type: "button", className: "small", textContent: title, onclick: () => {
       area.setRangeText("{" + word + "}", area.selectionStart, area.selectionEnd, "end"); area.focus(); refresh();
     } }));
   }
-  return make("div", { className: "version" }, area, chips, make("div", { className: "chat", hidden: true }));
+  return make("div", { className: ad ? "version ad" : "version" }, area, chips, make("div", { className: "chat", hidden: true }));
 }
 function previews() {
   for (const box of all(".version")) {
-    const text = box.querySelector("textarea").value.trim(), chat = box.querySelector(".chat"), shown = inChat(text);
+    const text = box.querySelector("textarea").value.trim(), chat = box.querySelector(".chat"), shown = inChat(text, box.classList.contains("ad"));
     chat.hidden = !text;
     const live = /\\{(rank|session|lastgame)\\}/i.test(text);
     chat.replaceChildren(make("b", { textContent: "DeadLeagueBot: " }), shown);
@@ -271,10 +289,20 @@ const readCommands = () => all("#commands .command").map((r) => ({
   who: r.querySelector(".who").value,
 }));
 
+function addAd([key, title, hint], value) {
+  const on = make("input", { type: "checkbox", id: "ads." + key, checked: value.on });
+  on.setAttribute("role", "switch");
+  $("adsmessages").append(make("div", { className: "row" }, make("label", { htmlFor: on.id }, title, make("small", { textContent: hint })), on),
+    messageBox(value.text, title, true));
+}
+const readAds = () => Object.fromEntries(ADS.map(([key], i) =>
+  [key, { on: $("ads." + key).checked, text: oneLine(all("#adsmessages textarea")[i].value) }]));
+
 // What is wrong with a list, in words, or "". The server and the bot check everything again.
 const twice = (names) => names.find((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== i);
 const within = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
-function badText(text) {
+function badText(text, ad) {
+  if (ad) text = text.replace(LENGTH, "150 seconds");
   if (!text) return "write a message.";
   if ("/.!".includes(text[0])) return "a message can't start with " + text[0];
   const words = [...text.matchAll(/\\{([a-z]+)\\}/gi)].map((m) => m[1]);
@@ -319,6 +347,13 @@ const CHECKS = {
     const same = twice(list.map((c) => c.name));
     return same ? "!" + same + " is there twice." : "";
   },
+  ads(value) {
+    for (const [key, title] of ADS) {
+      const bad = badText(value[key].text, true);
+      if (bad) return title + ": " + bad;
+    }
+    return "";
+  },
 };
 
 // The form as {field: value}, in the shape the server takes.
@@ -332,6 +367,7 @@ function readForm() {
     delete out["link.discord"]; // it is part of My socials
     Object.assign(out, { socials: readSocials(), discordall: $("discordall").checked, timers: readTimers(), commands: readCommands() });
   }
+  if (data.settings.ads) out.ads = readAds();
   return out;
 }
 function changes() {
@@ -375,7 +411,24 @@ function fill() {
     value("timers", s.timers).forEach(addTimer);
     value("commands", s.commands).forEach(addCommand);
   }
+  $("adsmessages").replaceChildren();
+  if (s.ads) for (const part of ADS) addAd(part, value("ads", s.ads)[part[0]]);
   base = readForm();
+}
+let adsTimer = null;
+function showAds() {
+  show("adsection", Boolean(data.settings.ads));
+  $("adstext").textContent = ADS_TEXT[data.ads];
+  show("adsconnect", data.ads === "off" || data.ads === "lost"); show("adsdisconnect", data.ads !== "off");
+  show("adsmessages", data.ads !== "off");
+  const word = new URLSearchParams(location.search).get("ads");
+  if (word && data.settings.ads) {
+    $("adsnote").textContent = ADS_NOTES[word] || ""; $("adsnote").className = "note bad";
+    history.replaceState(null, "", "/");
+    $("adsection").scrollIntoView();
+  }
+  clearTimeout(adsTimer);
+  if (data.ads === "waiting") adsTimer = setTimeout(load, 3000);
 }
 function status() {
   document.querySelectorAll("[data-note]").forEach((el) => { el.textContent = ""; });
@@ -398,7 +451,7 @@ function render(fresh) {
   if (!data.inBot) { $("who").textContent = data.login; return; }
   $("channel").textContent = data.login;
   if (!editing) fill();
-  status(); refresh();
+  status(); showAds(); refresh();
 }
 async function call(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
@@ -440,6 +493,18 @@ $("save").onclick = async () => {
     else say("Not saved. Please try again.", "bad");
   } catch { say("Not saved. Check your connection and try again.", "bad"); }
   refresh();
+};
+$("adsconnect").onclick = (e) => {
+  if (!Object.keys(changes()).length) return;
+  e.preventDefault(); // leaving the page would lose them
+  $("adsnote").textContent = "You have unsaved changes. Save them first, then connect."; $("adsnote").className = "note bad";
+};
+$("adsdisconnect").onclick = async () => {
+  try {
+    const res = await call("/api/ads/disconnect", {});
+    if (res.status !== 200) throw new Error();
+    $("adsnote").textContent = ""; render(res.body);
+  } catch { $("adsnote").textContent = "That didn't work. Please try again."; $("adsnote").className = "note bad"; }
 };
 $("louis").onclick = () => { for (const name of LOUIS) $("switch." + name).checked = false; refresh(); };
 $("logout").onclick = async () => { await call("/api/logout", {}).catch(() => {}); location.href = "/"; };

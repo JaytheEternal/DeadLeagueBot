@@ -9,7 +9,8 @@ const SITE = "http://localhost:8799";
 const env = { ...fakeEnv(), PUBLIC_URL: SITE };
 const TOKEN = "a".repeat(64);
 const settings = { accounts: ["Example Player#NA1"], links: { opgg: "https://op.gg/example" }, steam: null, switches: {},
-  socials: [], discordall: false, timers: [], commands: [] };
+  socials: [], discordall: false, timers: [], commands: [],
+  ads: { start: { on: true, text: "Ads are running for {length}, back soon!" }, end: { on: true, text: "Ads are over, welcome back!" } } };
 const callBot = async (results) => (await worker.fetch(new Request(SITE + "/bot/sync", {
   method: "POST", headers: { Authorization: "Bearer " + env.SYNC_KEY },
   body: JSON.stringify({ v: 1, channels: { examplestreamer: settings }, results }),
@@ -33,6 +34,12 @@ createServer(async (req, res) => {
     env.db.prepare("INSERT OR REPLACE INTO sessions VALUES (?, 'examplestreamer', 9999999999)")
       .run(createHash("sha256").update(TOKEN).digest("hex"));
     res.writeHead(302, { Location: "/", "Set-Cookie": `__Host-dlb_session=${TOKEN}; Path=/; HttpOnly; Secure; SameSite=Lax` });
+    return res.end();
+  }
+  if (req.url === "/ads/connect") { // a pretend yes from Twitch, confirmed after 2 seconds
+    env.db.exec("INSERT OR REPLACE INTO ads VALUES ('examplestreamer', '1', '', 'waiting')");
+    setTimeout(() => env.db.exec("UPDATE ads SET status = 'on'"), 2000);
+    res.writeHead(302, { Location: "/?ads=connected" });
     return res.end();
   }
   const chunks = [];

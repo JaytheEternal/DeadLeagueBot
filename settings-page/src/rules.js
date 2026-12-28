@@ -54,6 +54,12 @@ function socialLinkOk(url) {
     return false;
   }
 }
+// Ad break messages may also say how long the break is; "150 seconds" is the longest text {length} becomes.
+function adsOk(v) {
+  if (!isObject(v) || Object.keys(v).sort().join() !== "end,start") return false;
+  return [v.start, v.end].every((m) => isObject(m) && Object.keys(m).sort().join() === "on,text" && typeof m.on === "boolean" &&
+    typeof m.text === "string" && messageOk(m.text.replace(/\{length\}/gi, "150 seconds")));
+}
 const isDiscord = (url) => LINK_HOSTS.discord.some((h) => new URL(url).hostname === h || new URL(url).hostname.endsWith("." + h));
 
 function socialsOk(v) {
@@ -91,6 +97,7 @@ export function checkEdit(field, value) {
   if (field === "discordall") return typeof value === "boolean" ? null : "bad_switch";
   if (field === "timers") return timersOk(value) ? null : "bad_timers";
   if (field === "commands") return commandsOk(value) ? null : "bad_commands";
+  if (field === "ads") return adsOk(value) ? null : "bad_ads";
   const [kind, name, extra] = field.split(".");
   if (extra !== undefined) return "unknown_field";
   if (kind === "link" && Object.hasOwn(LINK_HOSTS, name)) {
@@ -130,5 +137,10 @@ export function cleanSettings(raw) {
     cooldown: number(c.cooldown, 10),
     who: WHO.includes(c.who) ? c.who : "mods",
   }));
+  // Bots before v1.4 don't report this one.
+  if (isObject(src.ads)) {
+    const message = (m) => ({ on: m?.on === true, text: text(m?.text, 1000) || "" });
+    settings.ads = { start: message(src.ads.start), end: message(src.ads.end) };
+  }
   return settings;
 }
