@@ -19,6 +19,10 @@ Status: **v1.2**, running in a handful of channels.
 - Session record (this stream) and all-time record per channel, with separate tallies for ARAM, ARAM: Mayhem,
   Arena, Deadlock and Street Brawl.
 - Streamers change their own settings from chat with `!dlb`; no files to edit.
+- Timed messages: the bot posts a streamer's own text every so often, only while live (unless they turn on offline
+  posting) and only when chat is active.
+- Custom commands: streamers add their own `!commands` on the settings page.
+- One list of social links per channel, used by `!socials`, timed messages and custom commands.
 - One bot process can serve several channels, each with its own settings.
 - A channel can list several Riot accounts; the bot follows whichever one the streamer is playing on.
 - Live-game watcher (Riot Spectator API) so the League recap goes out right when the game ends, with a
@@ -35,6 +39,7 @@ Status: **v1.2**, running in a handful of channels.
 | `!stats` | Last game's stats (also `!kda`, `!cs`, `!kp`, `!damage`, `!vision`; for Deadlock only `!stats` and `!kda` have numbers) |
 | `!session` / `!record` | Win/loss for this stream / all-time |
 | `!opgg`, `!deeplol`, `!discord` | The streamer's links (only the ones set for the channel) |
+| `!socials` | All of the streamer's social links, if they saved any |
 | `!hi`, `!gm`, `!gn`, `!lurk`, `!unlurk` | Greetings |
 | `!help` / `!commands` | List of commands |
 
@@ -72,6 +77,16 @@ Prefer clicking to typing? Streamers can change the same settings at
 
 `!dlb` keeps working. If you change the same setting in both places, the last change to reach the bot counts.
 
+Three things are only on the page:
+
+- **My socials**: enter each link once. Change it here and it changes everywhere the bot uses it.
+- **Timed messages**: up to 5, each with up to 3 versions that take turns. You choose how often a message posts, how
+  active chat must be, and whether it also posts while you're offline.
+- **Your commands**: up to 20, each with a reply, a cooldown and who can use it. A command with the same name as a
+  built-in one replaces it, except `!dlb`.
+
+Put `{socials}`, `{rank}`, `{session}` or `{lastgame}` in a message or reply, and the bot fills in the current info.
+
 ## Safety and privacy
 
 - The bot reads only public game data: League matches and ranks from Riot's official API, and Deadlock matches and
@@ -79,9 +94,11 @@ Prefer clicking to typing? Streamers can change the same settings at
   is sent to that service to look up their matches.
 - It doesn't save what viewers type. Its logs note what the bot does (games found, that a message went out,
   errors); they don't contain chat messages.
-- On the machine that runs it, the bot stores each channel's settings (Riot IDs, Steam account, links), the stream
+- On the machine that runs it, the bot stores each channel's settings (Riot IDs, Steam account, links, timed
+  messages, custom commands), the stream
   and all-time win/loss records, and recent LP gains for `!rank`.
-- The settings page keeps a copy of each channel's settings (Riot IDs, links, Steam account, switches) so it can
+- The settings page keeps a copy of each channel's settings (Riot IDs, links, Steam account, switches, timed
+  messages, custom commands) so it can
   show them, and a sign-in cookie. It never sees your Twitch password and doesn't keep your Twitch login token.
 - Only the broadcaster can change a channel's settings, in chat or on the settings page.
 - Keys and tokens stay in `.env` and `twitch_token.json` on the machine that runs the bot. They're never posted in
