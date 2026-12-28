@@ -51,6 +51,9 @@ async function steps() {
     let from = asked; await wait(7000);
     out.adsWaiting = { reloads: asked - from, rows: count("#socials .pair") };
     me.ads = "on"; await wait(3500); fill(); refresh();
+    // Ad blockers hide elements with names like "adsection" on every website
+    out.names = [...new Set([...document.querySelectorAll("[id], [class]")].flatMap((el) => [el.id, ...el.classList]))].filter(Boolean);
+    out.breaks = [...document.querySelectorAll("section")].filter((s) => s.offsetHeight && s.querySelector("h2").textContent === "Ad breaks").length;
 
     // and every 10 seconds after a save, until the bot has it
     $("switch.help").click(); await $("save").onclick();
@@ -89,6 +92,9 @@ test("a row you just added stays while the page reloads by itself", { skip: !BRO
     assert.equal(out.untouched, "76561190000000000");
     for (const name of ["link", "account", "timer", "command", "version"]) assert.deepEqual(out[name], [1, 1], name);
     assert.ok(out.adsWaiting.reloads >= 2 && out.afterSave.reloads >= 1, "the page did reload: " + JSON.stringify(out));
+    assert.equal(out.breaks, 1, "the Ad breaks section shows");
+    assert.ok(out.names.length > 30);
+    assert.deepEqual(out.names.filter((n) => /^ads?(?!d)/i.test(n)), [], "names an ad blocker may hide");
     assert.equal(out.adsWaiting.rows, 1);
     assert.equal(out.afterSave.rows, 1);
     assert.equal(out.nothingToSave, true);

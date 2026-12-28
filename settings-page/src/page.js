@@ -34,6 +34,7 @@ input[type=number], select { padding: 8px 10px; font: inherit; color: var(--text
 @media (max-width: 480px) { .pair { flex-wrap: wrap; } .pair .short { flex: 1 1 100%; } }
 `;
 
+// No id or class may start with "ad" or "ads": ad blockers hide such elements on every website (EasyList has "###adsection").
 const BODY = `
 <main>
 <header><h1>DeadLeagueBot settings</h1><button id="logout" hidden>Log out</button></header>
@@ -67,10 +68,10 @@ const BODY = `
   <section><h2>Your commands</h2><p class="dim">Viewers type the command, the bot replies. Using the name of a built-in command, like !discord, replaces it.</p>
     <div id="commands"></div><button type="button" id="addcommand">Add command</button><p class="note" data-note="commands"></p></section>
   </div>
-  <section id="adsection" hidden><h2>Ad breaks</h2><p class="dim">The bot tells your chat when ads start and when they're over.</p>
-    <div class="row"><span id="adstext"></span><span><a class="button primary" id="adsconnect" href="/ads/connect">Connect ads</a><button type="button" id="adsdisconnect">Disconnect</button></span></div>
-    <p class="note" id="adsnote" role="status"></p>
-    <div id="adsmessages"></div><p class="note" data-note="ads"></p></section>
+  <section id="breaksection" hidden><h2>Ad breaks</h2><p class="dim">The bot tells your chat when ads start and when they're over.</p>
+    <div class="row"><span id="breakstext"></span><span><a class="button primary" id="breaksconnect" href="/ads/connect">Connect ads</a><button type="button" id="breaksdisconnect">Disconnect</button></span></div>
+    <p class="note" id="breaksnote" role="status"></p>
+    <div id="breaksmessages"></div><p class="note" data-note="ads"></p></section>
 </form>
 </main>
 <div id="bar" hidden><div><span id="status" role="status"></span><button id="save" class="primary" disabled>Save</button></div></div>
@@ -204,11 +205,11 @@ function messageBox(value, label, ad) {
       area.setRangeText("{" + word + "}", area.selectionStart, area.selectionEnd, "end"); area.focus(); refresh();
     } }));
   }
-  return make("div", { className: ad ? "version ad" : "version" }, area, chips, make("div", { className: "chat", hidden: true }));
+  return make("div", { className: ad ? "version break" : "version" }, area, chips, make("div", { className: "chat", hidden: true }));
 }
 function previews() {
   for (const box of all(".version")) {
-    const text = box.querySelector("textarea").value.trim(), chat = box.querySelector(".chat"), shown = inChat(text, box.classList.contains("ad"));
+    const text = box.querySelector("textarea").value.trim(), chat = box.querySelector(".chat"), shown = inChat(text, box.classList.contains("break"));
     chat.hidden = !text;
     const live = /\\{(rank|session|lastgame)\\}/i.test(text);
     chat.replaceChildren(make("b", { textContent: "DeadLeagueBot: " }), shown);
@@ -290,13 +291,13 @@ const readCommands = () => all("#commands .command").map((r) => ({
 }));
 
 function addAd([key, title, hint], value) {
-  const on = make("input", { type: "checkbox", id: "ads." + key, checked: value.on });
+  const on = make("input", { type: "checkbox", id: "breaks." + key, checked: value.on });
   on.setAttribute("role", "switch");
-  $("adsmessages").append(make("div", { className: "row" }, make("label", { htmlFor: on.id }, title, make("small", { textContent: hint })), on),
+  $("breaksmessages").append(make("div", { className: "row" }, make("label", { htmlFor: on.id }, title, make("small", { textContent: hint })), on),
     messageBox(value.text, title, true));
 }
 const readAds = () => Object.fromEntries(ADS.map(([key], i) =>
-  [key, { on: $("ads." + key).checked, text: oneLine(all("#adsmessages textarea")[i].value) }]));
+  [key, { on: $("breaks." + key).checked, text: oneLine(all("#breaksmessages textarea")[i].value) }]));
 
 // What is wrong with a list, in words, or "". The server and the bot check everything again.
 const twice = (names) => names.find((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== i);
@@ -414,21 +415,21 @@ function fill() {
     value("timers", s.timers).forEach(addTimer);
     value("commands", s.commands).forEach(addCommand);
   }
-  $("adsmessages").replaceChildren();
+  $("breaksmessages").replaceChildren();
   if (s.ads) for (const part of ADS) addAd(part, value("ads", s.ads)[part[0]]);
   base = readForm(); baseRows = countRows();
 }
 let adsTimer = null;
 function showAds() {
-  show("adsection", Boolean(data.settings.ads));
-  $("adstext").textContent = ADS_TEXT[data.ads];
-  show("adsconnect", data.ads === "off" || data.ads === "lost"); show("adsdisconnect", data.ads !== "off");
-  show("adsmessages", data.ads !== "off");
+  show("breaksection", Boolean(data.settings.ads));
+  $("breakstext").textContent = ADS_TEXT[data.ads];
+  show("breaksconnect", data.ads === "off" || data.ads === "lost"); show("breaksdisconnect", data.ads !== "off");
+  show("breaksmessages", data.ads !== "off");
   const word = new URLSearchParams(location.search).get("ads");
   if (word && data.settings.ads) {
-    $("adsnote").textContent = ADS_NOTES[word] || ""; $("adsnote").className = "note bad";
+    $("breaksnote").textContent = ADS_NOTES[word] || ""; $("breaksnote").className = "note bad";
     history.replaceState(null, "", "/");
-    $("adsection").scrollIntoView();
+    $("breaksection").scrollIntoView();
   }
   clearTimeout(adsTimer);
   if (data.ads === "waiting") adsTimer = setTimeout(load, 3000);
@@ -497,17 +498,17 @@ $("save").onclick = async () => {
   } catch { say("Not saved. Check your connection and try again.", "bad"); }
   refresh();
 };
-$("adsconnect").onclick = (e) => {
+$("breaksconnect").onclick = (e) => {
   if (!Object.keys(changes()).length) return;
   e.preventDefault(); // leaving the page would lose them
-  $("adsnote").textContent = "You have unsaved changes. Save them first, then connect."; $("adsnote").className = "note bad";
+  $("breaksnote").textContent = "You have unsaved changes. Save them first, then connect."; $("breaksnote").className = "note bad";
 };
-$("adsdisconnect").onclick = async () => {
+$("breaksdisconnect").onclick = async () => {
   try {
     const res = await call("/api/ads/disconnect", {});
     if (res.status !== 200) throw new Error();
-    $("adsnote").textContent = ""; render(res.body);
-  } catch { $("adsnote").textContent = "That didn't work. Please try again."; $("adsnote").className = "note bad"; }
+    $("breaksnote").textContent = ""; render(res.body);
+  } catch { $("breaksnote").textContent = "That didn't work. Please try again."; $("breaksnote").className = "note bad"; }
 };
 $("louis").onclick = () => { for (const name of LOUIS) $("switch." + name).checked = false; refresh(); };
 $("logout").onclick = async () => { await call("/api/logout", {}).catch(() => {}); location.href = "/"; };
