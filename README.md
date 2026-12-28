@@ -6,7 +6,7 @@ and LP gained or lost in ranked. For Deadlock: win or loss, hero, KDA, souls, ga
 Ranked or Street Brawl match. It keeps a win/loss record for the stream and an all-time record, and it has some
 personality: hype after a good game, light roasting after a rough one.
 
-Status: **v1.2**, running in a handful of channels.
+Status: **v1.3**, running in a handful of channels.
 
 ## Features
 
