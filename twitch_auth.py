@@ -127,6 +127,7 @@ class TokenManager:
         self.client_secret = client_secret
         self.token_file = token_file
         self.login = None
+        self.token_client_id = None
         self.lock = threading.Lock()
         if token_file:
             data = load_token_file(token_file)
@@ -162,6 +163,9 @@ class TokenManager:
             expires_in = 0
         with self.lock:
             self.login = login
+            data_client_id = data.get("client_id")
+            if isinstance(data_client_id, str) and data_client_id:
+                self.token_client_id = data_client_id
         print("Twitch token OK for " + str(login) +
               " (expires in " + str(expires_in // 60) + " min)")
         return "ok"

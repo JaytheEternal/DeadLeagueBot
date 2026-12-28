@@ -51,7 +51,7 @@ class FakeOpener:
 
 
 class FakeTM:
-    def __init__(self, token_client_id=None, client_id=None, password="oauth:sekrettoken"):
+    def __init__(self, token_client_id=None, client_id="cid123", password="oauth:sekrettoken"):
         self.token_client_id = token_client_id
         self.client_id = client_id
         self.password_value = password
@@ -160,10 +160,12 @@ def test_t2_errors():
     cases.append(FakeOpener([urllib.error.URLError("boom")]))
     cases.append(FakeOpener([OSError("boom")]))
     cases.append(FakeOpener([FakeAnswer(204, b"")]))
+    cases.append(FakeOpener([FakeAnswer(204, json_body(dict(data=list())))]))
     cases.append(FakeOpener([FakeAnswer(200, b"not json")]))
     cases.append(FakeOpener([FakeAnswer(200, json_body(list()))]))
     cases.append(FakeOpener([FakeAnswer(200, json_body(dict(data="x")))]))
     cases.append(FakeOpener([FakeAnswer(200, b"x" * (m.MAX_ANSWER + 1))]))
+    cases.append(FakeOpener([FakeAnswer(200, json_body(dict(data=list())) + b" " * m.MAX_ANSWER)]))
     for opener in cases:
         exc = grab(opener)
         check(isinstance(exc, m.LiveError), True)
@@ -309,6 +311,12 @@ def test_t3_client_id():
         lc3.refresh(["alice"], 0)
     check(len(calls), 0)
     check(tm3.check_calls, 1)
+    tm4 = FakeTM(token_client_id=None, client_id=None)
+    lc4 = m.LiveCheck(tm4, fetch=fake_fetch)
+    with contextlib.redirect_stdout(io.StringIO()):
+        lc4.refresh(["alice"], 0)
+    check(len(calls), 0)
+    check(tm4.check_calls, 1)
 
 
 def test_t4_tick():

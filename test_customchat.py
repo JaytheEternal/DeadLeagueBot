@@ -54,6 +54,7 @@ def test_c2_message():
 def test_c3_links():
     m = mod()
     check(m.link_ok("https://x.com/a") is True, True)
+    check(m.link_ok("https://x.com/" + "a" * 186) is True, True)
     bad = []
     bad.append("http://x.com")
     bad.append("https://localhost")
@@ -64,6 +65,7 @@ def test_c3_links():
     bad.append(None)
     bad.append("https://x.com/" + "a" * 187)
     bad.append("https://[x")
+    bad.append("https://x.com/a" + chr(160) + "b")
     for u in bad:
         check(m.link_ok(u) is False, True)
     check(m.is_discord("https://discord.gg/a") is True, True)
@@ -93,6 +95,8 @@ def test_c4_socials():
     check(m.check_socials([dict(name="/a", url="https://x.com/a")]), None)
     n1 = "{rank}"
     check(m.check_socials([dict(name=n1, url="https://x.com/a")]), None)
+    check(m.check_socials([dict(name="a" + chr(123), url="https://x.com/a")]), None)
+    check(m.check_socials([dict(name="a" + chr(125), url="https://x.com/a")]), None)
     dup = []
     dup.append(dict(name="TikTok", url="https://a.com/1"))
     dup.append(dict(name="tiktok", url="https://b.com/2"))
@@ -107,6 +111,11 @@ def test_c4_socials():
         link = "https://x.com/" + "a" * 80
         ok_items.append(dict(name=letter, url=link))
         ok_want.append(dict(name=letter, url=link))
+    check(m.check_socials(ok_items), ok_want)
+    for i in range(3):
+        ok_items[i]["url"] = ok_items[i]["url"] + "a"
+        ok_want[i]["url"] = ok_want[i]["url"] + "a"
+    check(len(m.socials_line(ok_items)), 400)
     check(m.check_socials(ok_items), ok_want)
     long_items = []
     for letter in ["A", "B", "C", "D"]:
@@ -241,6 +250,8 @@ def test_c9_fill():
     t2 = "{Rank}"
     check(m.fill(t2, dict(rank="a" * 500)), "a" * 450)
     check(m.fill(t2, dict(rank="word " * 120)), "word " * 89 + "word")
+    check(m.fill(t2, dict(rank="a" * 450 + " b")), "a" * 450)
+    check(m.fill(t2, dict(rank="a" * 440 + " " + "b" * 20)), "a" * 440)
 
 
 def test_c10_who():
@@ -278,6 +289,9 @@ def test_c11_texts():
     check(m.rank_text({}), "unranked")
     check(m.rank_text(dict(tier="GOLD", division="IV", lp=56)), "Gold IV 56 LP")
     check(m.rank_text(dict(tier="MASTER", lp=120)), "Master 120 LP")
+    check(m.rank_text(dict(tier="MASTER", division="I", lp=120)), "Master 120 LP")
+    check(m.rank_text(dict(tier="GRANDMASTER", division="I", lp=120)), "Grandmaster 120 LP")
+    check(m.rank_text(dict(tier="CHALLENGER", division="I", lp=120)), "Challenger 120 LP")
     check(m.rank_text(dict(tier="GRANDMASTER", lp=120)), "Grandmaster 120 LP")
     check(m.rank_text(dict(tier="CHALLENGER", lp=120)), "Challenger 120 LP")
     check(m.rank_text(dict(tier="GOLD", lp=120)), "Gold 120 LP")
@@ -291,6 +305,7 @@ def test_c11_texts():
     check(m.deadlock_rank_text(dict(rank=8, subrank=3), tiers), "unranked")
     check(m.session_text(7, 1), "7W 1L")
     check(m.session_text(0, 0), "no games yet")
+    check(m.session_text(0, 1), "0W 1L")
     check(m.lastgame_text(dict(win=True, kills=7, deaths=2, assists=9, champion="Ahri")), "win as Ahri (7/2/9)")
     check(m.lastgame_text(dict(win=False, kills=1, deaths=8, assists=3, hero="Haze")), "loss as Haze (1/8/3)")
     check(m.lastgame_text(dict(win=True, kills=7, deaths=2, assists=9, champion="Ahri", remake=True)), "remake as Ahri")
