@@ -31,6 +31,34 @@ input[type=number], select { padding: 8px 10px; font: inherit; color: var(--text
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; } .small { padding: 4px 10px; font-size: 14px; font-weight: 500; } .right { margin-left: auto; }
 .chat { background: var(--bg); border-left: 3px solid var(--accent); padding: 8px 12px; margin: 8px 0; font-size: 14px; overflow-wrap: anywhere; } .chat b { color: var(--accent); }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); } .version { margin-bottom: 14px; }
+/* Side by side when there is room. The columns are in reading order, so a phone shows the same panels under each other. */
+@media (min-width: 800px) {
+  .wide main { max-width: none; padding: 20px 20px 90px; } .wide header { margin-bottom: 8px; }
+  .wide #bar div { max-width: none; padding: 12px 20px; justify-content: flex-end; }
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .cols section { margin-bottom: 12px; padding: 16px; }
+  .cols .row { padding: 8px 0; } .item { padding: 12px; }
+}
+@media (min-width: 1200px) { .cols { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Everything on one screen, with tighter spacing. A panel that gets too long scrolls by itself; in the two that grow most,
+   only the list scrolls, so the title and the Add button stay in view. */
+@media (min-width: 1600px) and (min-height: 700px) {
+  .wide { font-size: 14px; line-height: 1.45; } .wide .dim, .cols .row small, .cols .chat, .cols .note { font-size: 13px; }
+  .wide main { height: 100vh; padding: 12px 16px 70px; display: flex; flex-direction: column; }
+  .wide header { margin-bottom: 0; } .wide h1 { font-size: 20px; } .cols h2 { font-size: 16px; } .wide p { margin-bottom: 8px; }
+  .wide button, .wide .button { padding: 6px 12px; } .wide .small { padding: 2px 8px; font-size: 13px; } .wide #bar div { padding: 10px 16px; }
+  .cols input[type=text], .cols input[type=number], .cols select { padding: 6px 10px; } .cols textarea { min-height: 52px; padding: 6px 10px; }
+  .wide #settings { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .cols { flex: 1; min-height: 0; grid-template-columns: 4fr 4fr 6fr 5fr 5fr; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .cols section { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; }
+  .cols section.newer { flex: none; max-height: 60%; } .cols .note:empty { display: none; }
+  .cols section > * { flex: none; } .cols section > button { align-self: flex-start; }
+  .cols section > #timers, .cols section > #commands { flex: 0 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; margin-bottom: 8px; }
+  .cols .row { padding: 5px 0; } .cols .field { padding: 4px 0; } .cols .line { padding: 6px 0; } .cols .chips { margin: 6px 0; } .cols .chat { margin: 6px 0; padding: 6px 10px; }
+  .cols .item { padding: 10px; margin: 0 0 10px; } .cols .item .top { margin-bottom: 8px; } .cols .version { margin-bottom: 8px; } .cols #socialspreview { margin: 10px 0; }
+  .cols .account, .cols .pair { margin-bottom: 6px; } .cols .pair .short { flex-basis: 100px; width: 100px; }
+}
 @media (max-width: 480px) { .pair { flex-wrap: wrap; } .pair .short { flex: 1 1 100%; } }
 `;
 
@@ -51,27 +79,33 @@ const BODY = `
 <p id="broken" class="bad" role="alert" hidden>The settings couldn't be loaded. Reload the page to try again.</p>
 <form id="settings" hidden>
   <p>Channel: <b id="channel"></b> <span id="online" class="dim"></span></p>
+  <div class="cols">
+  <div class="col">
   <section><h2>What the bot posts</h2><p class="dim">Games are still counted while something is off.</p><div id="switches"></div>
     <button type="button" id="louis">I also use LouisGameDev's bot</button><p class="dim">Turns off what that bot already answers: !rank, !kda and !help.</p></section>
+  </div><div class="col">
   <section><h2>League accounts</h2><p class="dim">Written as Name#TAG, up to 5. The bot restarts to apply this, which takes about a minute.</p>
     <div id="accounts"></div><button type="button" id="addaccount">Add account</button><p class="note" data-note="accounts"></p></section>
   <section><h2>Deadlock account</h2><p class="dim">Your SteamID64 or steamcommunity.com/profiles link. Leave it empty to turn Deadlock off. The bot restarts to apply this.</p>
     <input type="text" id="steam" aria-label="Deadlock account" maxlength="100" autocomplete="off"><p class="note" data-note="steam"></p></section>
   <section><h2>Links</h2><p class="dim">What the bot answers to these commands. Leave one empty to turn it off.</p><div id="links"></div></section>
-  <div id="newer" hidden>
-  <section><h2>My socials</h2><p class="dim">Enter each link once. !socials, your timed messages and your commands all use this list.</p>
+  </div><div class="col">
+  <section class="newer" hidden><h2>My socials</h2><p class="dim">Enter each link once. !socials, your timed messages and your commands all use this list.</p>
     <div id="socials"></div><button type="button" id="addsocial">Add link</button><p class="note" data-note="socials"></p>
     <div class="chat" id="socialspreview" hidden></div>
     <div class="row" id="discordrow"><label for="discordall">Show all socials on !discord<small>When off, !discord shows only your Discord link</small></label><input type="checkbox" role="switch" id="discordall"></div></section>
-  <section><h2>Timed messages</h2><p class="dim">The bot posts these in your chat on a timer. If another bot already posts the same thing, turn it off there so chat doesn't see it twice.</p>
-    <div id="timers"></div><button type="button" id="addtimer">Add timed message</button><p class="note" data-note="timers"></p></section>
-  <section><h2>Your commands</h2><p class="dim">Viewers type the command, the bot replies. Using the name of a built-in command, like !discord, replaces it.</p>
-    <div id="commands"></div><button type="button" id="addcommand">Add command</button><p class="note" data-note="commands"></p></section>
-  </div>
   <section id="breaksection" hidden><h2>Ad breaks</h2><p class="dim">The bot tells your chat when ads start and when they're over.</p>
     <div class="row"><span id="breakstext"></span><span><a class="button primary" id="breaksconnect" href="/ads/connect">Connect ads</a><button type="button" id="breaksdisconnect">Disconnect</button></span></div>
     <p class="note" id="breaksnote" role="status"></p>
     <div id="breaksmessages"></div><p class="note" data-note="ads"></p></section>
+  </div><div class="col newer" hidden>
+  <section><h2>Timed messages</h2><p class="dim">The bot posts these in your chat on a timer. If another bot already posts the same thing, turn it off there so chat doesn't see it twice.</p>
+    <div id="timers"></div><button type="button" id="addtimer">Add timed message</button><p class="note" data-note="timers"></p></section>
+  </div><div class="col newer" hidden>
+  <section><h2>Your commands</h2><p class="dim">Viewers type the command, the bot replies. Using the name of a built-in command, like !discord, replaces it.</p>
+    <div id="commands"></div><button type="button" id="addcommand">Add command</button><p class="note" data-note="commands"></p></section>
+  </div>
+  </div>
 </form>
 </main>
 <div id="bar" hidden><div><span id="status" role="status"></span><button id="save" class="primary" disabled>Save</button></div></div>
@@ -406,7 +440,7 @@ function fill() {
   for (const a of value("accounts", s.accounts)) addAccount(a);
   $("steam").value = value("steam", s.steam) || "";
   newer = Array.isArray(s.socials);
-  show("newer", newer);
+  for (const el of all(".newer")) el.hidden = !newer;
   $("link.discord").closest(".field").hidden = newer;
   if (newer) {
     for (const id of ["socials", "timers", "commands"]) $(id).replaceChildren();
@@ -452,6 +486,7 @@ function render(fresh) {
   data = fresh;
   show("signedout", false); show("logout", true);
   show("notinbot", !data.inBot); show("settings", data.inBot); show("bar", data.inBot);
+  document.body.classList.toggle("wide", data.inBot);
   if (!data.inBot) { $("who").textContent = data.login; return; }
   $("channel").textContent = data.login;
   if (!keep) fill();
@@ -467,7 +502,7 @@ async function load() {
     const res = await call("/api/me");
     if (res.status === 401) {
       for (const id of ["settings", "bar", "logout", "notinbot"]) show(id, false);
-      show("signedout", true);
+      show("signedout", true); document.body.classList.remove("wide");
       show("loginfailed", new URLSearchParams(location.search).get("login") === "failed");
     } else if (res.status === 200) render(res.body);
     else throw new Error();
