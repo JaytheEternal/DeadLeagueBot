@@ -8,6 +8,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import deadlock
+import custom_chat
 
 LINK_NAMES = ("opgg", "deeplol", "discord")
 SWITCH_NAMES = ("lolrecaps", "lolrank", "lolkda", "lolstats", "dlrecaps", "dlstats", "session", "greetings", "help")
@@ -17,7 +18,7 @@ SYNC_SECONDS = 30
 CONFIRM_SECONDS = 1
 FAIL_SECONDS = 60
 FAIL_MAX_SECONDS = 600
-MAX_ANSWER = 65536
+MAX_ANSWER = 1048576
 MAX_EDITS = 200
 START_LINE = "Settings page off: check SETTINGS_URL and SETTINGS_SYNC_KEY"
 
@@ -38,6 +39,12 @@ def plan_edit(entry, riot_ids, riot_id, field, value, url_ok):
         name = field[7:]
         if name in SWITCH_NAMES:
             return _plan_switch(entry, name, value)
+    if field == "socials":
+        return _plan_socials(entry, value)
+    if field == "discordall":
+        return _plan_discordall(entry, value)
+    if field in ("timers", "commands"):
+        return _plan_list(entry, field, value)
     return (False, "unknown_field", None, False)
 
 
@@ -71,6 +78,59 @@ def _plan_switch(entry, name, value):
         new_entry["switches"] = switches
     else:
         new_entry.pop("switches", None)
+    return (True, None, new_entry, False)
+
+
+def _plan_socials(entry, value):
+    items = custom_chat.check_socials(value)
+    if items is None:
+        return (False, "bad_socials", None, False)
+    new_entry = copy.deepcopy(entry)
+    if items:
+        new_entry["socials"] = items
+    else:
+        new_entry.pop("socials", None)
+    links = new_entry.get("links")
+    if not isinstance(links, dict):
+        links = {}
+    address = None
+    for item in items:
+        if custom_chat.is_discord(item["url"]):
+            address = item["url"]
+            break
+    if address is None:
+        links.pop("discord", None)
+    else:
+        links["discord"] = address
+    new_entry["links"] = links
+    return (True, None, new_entry, False)
+
+
+def _plan_discordall(entry, value):
+    if not isinstance(value, bool):
+        return (False, "bad_switch", None, False)
+    new_entry = copy.deepcopy(entry)
+    if value:
+        new_entry["discordall"] = True
+    else:
+        new_entry.pop("discordall", None)
+    return (True, None, new_entry, False)
+
+
+def _plan_list(entry, field, value):
+    if field == "timers":
+        items = custom_chat.check_timers(value)
+        reason = "bad_timers"
+    else:
+        items = custom_chat.check_commands(value)
+        reason = "bad_commands"
+    if items is None:
+        return (False, reason, None, False)
+    new_entry = copy.deepcopy(entry)
+    if items:
+        new_entry[field] = items
+    else:
+        new_entry.pop(field, None)
     return (True, None, new_entry, False)
 
 
@@ -151,6 +211,12 @@ def report(entry, riot_ids, riot_id):
     for name in SWITCH_NAMES:
         switch_map[name] = False if isinstance(switches, dict) and switches.get(name) is False else True
     result["switches"] = switch_map
+    result["socials"] = custom_chat.socials_of(entry)
+    result["discordall"] = (entry.get("discordall") is True)
+    timers = custom_chat.check_timers(entry.get("timers"))
+    result["timers"] = timers or []
+    commands = custom_chat.check_commands(entry.get("commands"))
+    result["commands"] = commands or []
     return result
 
 

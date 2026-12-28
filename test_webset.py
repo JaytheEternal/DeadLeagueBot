@@ -222,12 +222,12 @@ def test_w1_inputs_untouched():
 def test_w2_report():
     entry = dict(riot_ids=["Aaa#NA1"], riot_id="Aaa#NA1", links=dict(opgg="https://o", deeplol="https://d", discord="https://c", extra="x"), switches=dict(lolrecaps=False, lolrank=True, session=0), deadlock=dict(steam_id="76561197960278073"), streamer="x", unknown="y")
     report = web_settings.report(entry, ["Aaa#NA1"], "Aaa#NA1")
-    check(sorted(report.keys()), sorted(["accounts", "links", "steam", "switches"]))
+    check(sorted(report.keys()), sorted(["accounts", "links", "steam", "switches", "socials", "discordall", "timers", "commands"]))
     check(report["accounts"], ["Aaa#NA1"])
     check(report["links"], dict(opgg="https://o", deeplol="https://d", discord="https://c"))
     check(report["steam"], "12345")
     check(report["switches"], dict(lolrecaps=False, lolrank=True, lolkda=True, lolstats=True, dlrecaps=True, dlstats=True, session=True, greetings=True, help=True))
-    check(web_settings.report(dict(), [], None), dict(accounts=[], links=dict(opgg=None, deeplol=None, discord=None), steam=None, switches=dict(lolrecaps=True, lolrank=True, lolkda=True, lolstats=True, dlrecaps=True, dlstats=True, session=True, greetings=True, help=True)))
+    check(web_settings.report(dict(), [], None), dict(accounts=[], links=dict(opgg=None, deeplol=None, discord=None), steam=None, switches=dict(lolrecaps=True, lolrank=True, lolkda=True, lolstats=True, dlrecaps=True, dlstats=True, session=True, greetings=True, help=True), socials=[], discordall=False, timers=[], commands=[]))
     damaged = dict(riot_ids=[], riot_id="Solo#NA1", links=["x"], switches=["x"], deadlock=["x"])
     report2 = web_settings.report(damaged, [], "Solo#NA1")
     check(report2["accounts"], ["Solo#NA1"])
@@ -270,12 +270,15 @@ def test_w4_request():
     opener2 = make_opener_for(dict(v=1, edits=[]))
     web_settings.exchange("https://page.example", KEY, channels, results, opener=opener2)
     check(opener2.requests[0].full_url, "https://page.example/bot/sync")
+    pad = "x" * (web_settings.MAX_ANSWER - 100)
+    check(len(pad), 1048476)
+    check(web_settings.exchange("https://page.example", KEY, channels, results, opener=make_opener_for(dict(v=1, edits=[], pad=pad))), [])
 
 
 def test_w4_bad_answers():
     expect_value_error(FakeOpener(500, json.dumps(dict(v=1, edits=[])).encode("utf-8")))
     expect_value_error(FakeOpener(200, b"x" * 65537))
-    expect_value_error(FakeOpener(200, json.dumps(dict(v=1, edits=[], pad="x" * 65536)).encode("utf-8")))
+    expect_value_error(FakeOpener(200, json.dumps(dict(v=1, edits=[], pad="x" * 1048576)).encode("utf-8")))
     expect_value_error(FakeOpener(200, b"not json"))
     expect_value_error(FakeOpener(200, json.dumps(["x"]).encode("utf-8")))
     expect_value_error(FakeOpener(200, json.dumps(dict(v=2, edits=[])).encode("utf-8")))

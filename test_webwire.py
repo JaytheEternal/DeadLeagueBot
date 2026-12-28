@@ -143,6 +143,10 @@ def test_r2_report():
             greetings=False,
             help=True,
         ),
+        socials=[dict(name="Discord", url="https://discord.gg/x")],
+        discordall=False,
+        timers=[],
+        commands=[],
     )
     expect_eq(got, want)
     expect_eq(sorted(list(got.keys())), sorted(list(want.keys())))

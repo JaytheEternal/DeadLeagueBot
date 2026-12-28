@@ -38,6 +38,8 @@ import deadlock
 import twitch_auth
 import botlog
 import web_settings
+import custom_chat
+import timed_messages
 
 # ---------------------------------------------------------------------------
 # Settings you may want to change
@@ -49,6 +51,7 @@ DEADLOCK_POLL_SECONDS = 20  # how often to check Deadlock for a finished match
 DEADLOCK_PENDING_GIVE_UP_SECONDS = 1800  # skip a pending match if details never load
 RANK_WAIT_SECONDS = 30      # wait before reading rank after a ranked game
 COMMAND_COOLDOWN = 10       # seconds: same command per channel, greetings per viewer
+INFO_RANK_SECONDS = 120     # seconds a fetched rank text is remembered
 SESSION_GAP_SECONDS = 3 * 3600  # no game for 3 h = a new session
 SPECTATOR_IDLE_SECONDS = 30  # wait between Spectator calls when not in a game
 SPECTATOR_INGAME_SECONDS = 5  # Spectator poll interval while in a game
@@ -68,7 +71,7 @@ OTHER_ACCOUNTS_POLL_SECONDS = 300  # how often the non-active accounts are check
 MODE_ORDER = ("aram", "mayhem", "arena", "deadlock", "streetbrawl")
 
 COMMANDS = ("hello", "hi", "gm", "gn", "lurk", "unlurk", "record", "opgg", "deeplol",
-            "discord", "help", "commands", "rank", "session") + tuple(riot.STAT_COMMANDS)
+            "discord", "socials", "help", "commands", "rank", "session") + tuple(riot.STAT_COMMANDS)
 LP_FILE = Path(__file__).parent.resolve() / "lp_state.json"   # remembers your last rank
 ALLTIME_FILE = Path(__file__).parent.resolve() / "alltime_state.json"   # all-time W/L per channel and game
 TOKEN_FILE = Path(__file__).parent.resolve() / "twitch_token.json"      # Twitch OAuth token file
@@ -250,6 +253,10 @@ class Bot:
         self.last_summary = None            # most recent game, for commands
         self.seen_match_id = None           # newest game we already know about
         self.last_command_at = None
+        self.chat_lines = custom_chat.ChatLines()
+        self.timer_state = custom_chat.TimerState()
+        self.last_custom_at = {}
+        self.info_rank = None
         self.riot_api_key = riot_api_key
         self.riot_region = riot_region
         self.streamer = riot.validate_streamer(streamer, channel)
@@ -392,11 +399,161 @@ class Bot:
         links = settings.get("links")
         return links if isinstance(links, dict) else {}
 
+    def _socials(self):
+        """Stored socials with the home Discord address, or [] when nothing is saved."""
+        settings = getattr(self, "channel_settings", None) or {}
+        if "socials" in settings:
+            return custom_chat.socials_of(settings)
+        return []
+
+    def _custom_command(self, user, name, now, msg_id, badges):
+        """A saved command named name: (handled, worker); worker is the Thread when the lookup runs in one."""
+        settings = getattr(self, "channel_settings", None) or {}
+        items = custom_chat.check_commands(settings.get("commands")) or []
+        item = None
+        for saved in items:
+            if saved["name"] == name:
+                item = saved
+                break
+        if item is None:
+            return False, None
+        if user in custom_chat.OTHER_BOTS:
+            return True, None               # two bots must not answer each other for ever
+        if now is None:
+            now = time.monotonic()
+        if badges is None:
+            badges = getattr(self, "last_badges", None) or set()
+        if not custom_chat.may_use(item["who"], badges):
+            return True, None               # silent, and no cooldown starts
+        last_custom_at = getattr(self, "last_custom_at", None)
+        if last_custom_at is None:
+            last_custom_at = {}
+            self.last_custom_at = last_custom_at
+        last = last_custom_at.get(name)
+        if last is not None and now - last < item["cooldown"]:
+            return True, None               # cooling down: ignore silently
+        last_custom_at[name] = now
+        reply = item["reply"]
+        needs = custom_chat.needs(reply)
+        if "rank" in needs or "lastgame" in needs:
+            worker = threading.Thread(target=self._answer_custom, args=(reply, msg_id), daemon=True)
+            worker.start()
+            return True, worker
+        self._answer_custom(reply, msg_id)
+        return True, None
+
+    def _answer_custom(self, reply, msg_id):
+        """Fill the saved reply and say it; a word that failed to fetch is an error line."""
+        text = custom_chat.fill(reply, self._chat_info(custom_chat.needs(reply)))
+        if text is None:
+            text = "Couldn't fetch that right now."
+        self.say(text, reply_to=msg_id)
+
+    def _chat_info(self, words):
+        """word -> text or None, only for the words asked for; an error is None for that word."""
+        values = {}
+        for word in words:
+            try:
+                values[word] = self._info_word(word)
+            except Exception as exc:
+                print("Info {" + word + "} failed: " + type(exc).__name__ + self._tag())
+                values[word] = None
+        return values
+
+    def _info_word(self, word):
+        if word == "socials":
+            return self._info_socials()
+        if word == "session":
+            return self._info_session()
+        if word == "rank":
+            return self._info_rank()
+        if word == "lastgame":
+            return self._info_lastgame()
+        return None
+
+    def _info_socials(self):
+        settings = getattr(self, "channel_settings", None) or {}
+        return custom_chat.socials_line(custom_chat.socials_of(settings))
+
+    def _info_session(self):
+        with self.lock:
+            self._expire_session(time.time())
+            wins = self.session_wins
+            losses = self.session_losses
+            for mode in self.mode_sessions.values():
+                if isinstance(mode, dict):
+                    if isinstance(mode.get("wins"), int):
+                        wins += mode["wins"]
+                    if isinstance(mode.get("losses"), int):
+                        losses += mode["losses"]
+        return custom_chat.session_text(wins, losses)
+
+    def _info_rank(self):
+        if self._use_deadlock("rank"):
+            source = "deadlock"
+        elif self.league_enabled:
+            source = "league"
+        else:
+            return None
+        now = time.monotonic()
+        cached = getattr(self, "info_rank", None)
+        if isinstance(cached, tuple) and len(cached) == 3 and cached[0] == source \
+                and now - cached[1] < INFO_RANK_SECONDS:
+            return cached[2]
+        if source == "deadlock":
+            account = deadlock.to_account_id(self.channel_settings["deadlock"]["steam_id"])
+            text = custom_chat.deadlock_rank_text(deadlock.get_rank(account), deadlock.DEADLOCK_TIERS)
+        else:
+            text = custom_chat.rank_text(riot.get_ranked_solo(self._puuid()))
+        if text:
+            self.info_rank = (source, now, text)  # failures are not remembered
+        return text
+
+    def _info_lastgame(self):
+        if self._use_deadlock("rank"):
+            with self.lock:
+                summary = self.last_deadlock_summary
+            return custom_chat.lastgame_text(summary)
+        if self.league_enabled:
+            return custom_chat.lastgame_text(self.get_last_summary())
+        return None
+
+    def has_timers(self):
+        """True when a saved timer is on."""
+        settings = getattr(self, "channel_settings", None) or {}
+        timers = custom_chat.check_timers(settings.get("timers"))
+        if not timers:
+            return False
+        return any(timer.get("on") is True for timer in timers)
+
+    def run_timers(self, live, now):
+        """Post the one timed message that is due, if any; no reply id, then stop."""
+        settings = getattr(self, "channel_settings", None) or {}
+        timers = custom_chat.check_timers(settings.get("timers")) or []
+        chat_lines = getattr(self, "chat_lines", None)
+        lines = chat_lines.count(now) if chat_lines is not None else 0
+        timer = self.timer_state.due(timers, live, now, lines)
+        if timer is None:
+            return None
+        for index, text in self.timer_state.texts(timer):
+            filled = custom_chat.fill(text, self._chat_info(custom_chat.needs(text)))
+            if filled is None:
+                continue
+            self.say(filled)
+            self.timer_state.posted(timer, index, now)
+            print("Timed message posted: " + timer["name"] + self._tag())
+            return None
+        self.timer_state.skipped(timer, now)
+        return None
+
     # -- chat commands ------------------------------------------------------
     def handle_chat(self, user, text, now=None, msg_id=None, badges=None):
         """Called for every chat message. Returns the worker thread, if one started."""
         if user == self.bot_name:
             return None
+        chat_lines = getattr(self, "chat_lines", None)
+        if chat_lines is not None and user not in custom_chat.OTHER_BOTS:
+            chat_lines.add(now if now is not None else time.monotonic())
         parts = text.strip().split()
         if not parts or not parts[0].startswith("!"):
             return None
@@ -408,6 +565,9 @@ class Bot:
             with SETTINGS_LOCK:
                 self._handle_dlb(parts[1:], badges, now, msg_id)
             return None
+        handled, worker = self._custom_command(user, name, now, msg_id, badges)
+        if handled:
+            return worker
         if name not in COMMANDS:
             return None
         if not self.league_enabled and not self.deadlock_enabled and (name == "rank" or name in riot.STAT_COMMANDS):
@@ -424,8 +584,14 @@ class Bot:
                     return None
             elif not self.switch_on(LOL_SWITCH.get(name, name)):
                 return None
-        if name in ("opgg", "deeplol", "discord"):
-            if not self._links().get(name):
+        if name == "socials":
+            if not self._socials():
+                return None
+        elif name in ("opgg", "deeplol", "discord"):
+            whole_line = name == "discord" \
+                and (getattr(self, "channel_settings", None) or {}).get("discordall") is True \
+                and self._socials()
+            if not whole_line and not self._links().get(name):
                 return None
         now = time.monotonic() if now is None else now
         if name in GREETINGS:
@@ -455,6 +621,14 @@ class Bot:
         if name in POOL:
             self.say(self.picker.pick(POOL[name], getattr(personality, POOL[name])), reply_to=msg_id)
             return None
+        if name == "socials":
+            self.say(custom_chat.socials_line(self._socials()), reply_to=msg_id)
+            return None
+        if name == "discord" \
+                and (getattr(self, "channel_settings", None) or {}).get("discordall") is True \
+                and self._socials():
+            self.say(custom_chat.socials_line(self._socials()), reply_to=msg_id)
+            return None
         if name in ("opgg", "deeplol", "discord"):
             self.say(self._links()[name], reply_to=msg_id)
             return None
@@ -469,7 +643,20 @@ class Bot:
                 if (self.league_enabled and self.switch_on(LOL_SWITCH.get(cmd, cmd))) or \
                         (self.deadlock_enabled and self.switch_on("dlstats")):
                     visible.append(cmd)
-            visible += [n for n in ("opgg", "deeplol", "discord") if self._links().get(n)]
+            links = self._links()
+            socials = self._socials()
+            discordall = (getattr(self, "channel_settings", None) or {}).get("discordall") is True
+            for name2 in ("opgg", "deeplol", "discord"):
+                if links.get(name2) or (name2 == "discord" and discordall and socials):
+                    visible.append(name2)
+            if socials:
+                visible.append("socials")
+            saved = custom_chat.check_commands((getattr(self, "channel_settings", None) or {}).get("commands")) or []
+            for item in saved:
+                if item["who"] == "everyone" and item["name"] not in visible:
+                    if len("Commands: " + " ".join("!" + c for c in visible) + " !" + item["name"]) > MAX_CHAT_LENGTH:
+                        break
+                    visible.append(item["name"])
             self.say("Commands: " + " ".join("!" + c for c in visible), reply_to=msg_id)
             return None
         worker = threading.Thread(target=self._command_worker, args=(name, msg_id), daemon=True)
@@ -1792,6 +1979,7 @@ def main():
     validate_thread.start()
     web_settings.start(bots, env.get("SETTINGS_URL") or os.getenv("SETTINGS_URL"),
                        env.get("SETTINGS_SYNC_KEY") or os.getenv("SETTINGS_SYNC_KEY"), stop_event)
+    timed_messages.start(bots, tm, stop_event)
 
     try:
         while True:
